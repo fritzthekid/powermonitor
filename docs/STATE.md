@@ -106,6 +106,10 @@ Float current with charger on and battery full (owner's log, 2026-12-10 14:24–
 to +9.6 mA, bus 8.388–8.420 V. current = 10 × shunt mV throughout. Details: `docs/HAT-MEASUREMENTS.md`.
 
 ### Open anomaly (blocks threshold design)
+
+**Update 2026-12-10 17:49:** reproduced by the guard: −18.4 mA at 8.39 V on battery. Leading hypothesis: the shunt is
+0.01 Ω instead of 0.1 Ω (factor 10; it fits the Pi's load, the 2 A charger and the 3 h charge time). To check: the
+marking on R1. Details: `docs/HAT-MEASUREMENTS.md`.
 After removing the charger the HAT repeatedly reported −0.020 A instead of ≈ −0.2 A. Not explained. Hypotheses:
 a transient right after the switch, a state of the HAT's charge/power-path circuit, or a calibration/shunt mismatch.
 The owner will repeat the pull test with a USB meter in the line while logging raw registers at 1 Hz (issue 02).

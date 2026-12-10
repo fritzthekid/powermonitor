@@ -338,6 +338,16 @@ def test_ac7_heartbeat_at_configured_rate():
     assert hb[0] == {"state": MAINS, "bus_v": 8.4, "current_ma": 15.0}
 
 
+def test_ac7_heartbeat_tolerates_sample_jitter():
+    g = Guard(replace(CFG, heartbeat_s=60))
+    times = []
+    for i in range(91):  # 2 s grid, each sample 0..0.4 s late (seen on aletheia: 62 s heartbeats)
+        mono = i * 2 + (0.4 if i % 2 else 0.0)
+        if g.step(mono, T0, MAINS_S).events:
+            times.append(round(mono))
+    assert times == [0, 60, 120, 180]
+
+
 def test_ac7_ntp_synced_is_cached_once_yes():
     calls = []
 

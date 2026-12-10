@@ -43,6 +43,35 @@ files `.ina.log` and `ina.log` (4913 lines, times without date). Pi running, cha
   normal on mains. The "on battery" condition has to rely on a clearly negative current (and/or voltage), never on
   "≤ 0".
 
+### Charger pulled for ~50 s, guard in dry-run (2026-12-10 17:49:37–17:50:31)
+
+Source: `/var/log/powermonitor/guard.log` on aletheia (guard, 2 s interval, owner pulled the charger).
+
+| Time | State | Bus V | Current mA |
+|---|---|---|---|
+| 17:48:55 | MAINS | 8.436 | +8.1 |
+| 17:49:41 | POWER_LOSS (since 17:49:37) | 8.392 | **−18.4** |
+| 17:50:31 | POWER_RETURN, outage_s=50 | 8.432 | +14.4 |
+
+The −20 mA anomaly is reproduced, with a full battery and the charger unplugged: −18.4 mA × 8.39 V ≈ 0.15 W, while the
+Pi draws ≈ 1.25 W. The guard detected the outage only because its threshold (−10 mA) is below the anomaly.
+
+### Hypothesis: the shunt is 0.01 Ω, not 0.1 Ω (factor 10)
+
+Not verified. Every observation so far fits a shunt ten times smaller than the schematic and the vendor calibration assume:
+
+| Observation | Reported (0.1 Ω assumed) | If R1 = 0.01 Ω |
+|---|---|---|
+| On battery (17:49, above) | −18.4 mA ≈ 0.15 W | −184 mA ≈ 1.5 W: matches the Pi's ≈ 1.25 W plus converter loss |
+| Charging (STATE §5) | +0.18 A | +1.8 A: matches the "8.4V 2A" charger |
+| Charge time for 5200 mAh | ≈ 29 h at 0.18 A | ≈ 2.9 h: matches the vendor's "about 3 hours" |
+
+**Check (USER ACTION):** read the marking on R1, the 2512 resistor next to the INA219: `R100`/`0R1` = 0.1 Ω,
+`R010`/`0R01`/`10m` = 0.01 Ω. A USB meter in the 5 V line during the pull test gives an independent check.
+If confirmed: all currents (and power) are 10× the reported values, and the INA219 range becomes ±32 A. The fix is
+a `shunt_ohm` setting applied in software; the register setup stays as the vendor's. The guard thresholds
+are in reported units, so they keep working; they would be converted when the fix lands.
+
 ## How to run the measurements (USER ACTION)
 
 Copy the code to aletheia (no installation needed; needs `python3-smbus`, already installed):

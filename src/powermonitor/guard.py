@@ -221,7 +221,9 @@ class Guard:
     def _heartbeat(self, r: Result, mono: float) -> None:
         if self.cfg.heartbeat_s <= 0:
             return
-        if self.last_heartbeat is not None and mono - self.last_heartbeat < self.cfg.heartbeat_s:
+        # half an interval of tolerance: sample times jitter on the slow Pi (otherwise 62 s instead of 60 s)
+        due = self.cfg.heartbeat_s - self.cfg.interval_s / 2
+        if self.last_heartbeat is not None and mono - self.last_heartbeat < due:
             return
         self.last_heartbeat = mono
         kv = {"state": self.state}
