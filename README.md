@@ -1,6 +1,17 @@
-# netzwaechter — handoff bundle
-
-Start with `CLAUDE.md`, then `docs/STATE.md`, then `docs/issues/01..05`.
-Existing code: `tiwaz/` (BLE logger + 25 tests + unit), `nano/netzwaechter/` (sketch).
-`vendor/waveshare/INA219.py` (the unmodified vendor script) still has to be copied in by the owner (issue 01).
 # powermonitor
+
+Logs mains power outages on a Raspberry Pi 1 B+ ("aletheia") with a Waveshare UPS HAT, and shuts it down cleanly
+before the battery is empty. There is also an optional BLE witness chain (Arduino Nano 33 BLE -> Raspberry Pi 4 "tiwaz").
+
+Start with `CLAUDE.md`, then `docs/STATE.md`, `docs/UPS-HAT-REFERENCE.md` and `docs/issues/01..05`.
+
+| Path | Content |
+|---|---|
+| `tiwaz/` | BLE outage logger `powermonitor_ble.py`, its 25 tests, systemd unit (runs on tiwaz) |
+| `nano/powermonitor/` | Nano 33 BLE sketch (parked, see issue 05) |
+| `docs/` | state, vendor reference, issues |
+
+The project was called "netzwaechter" until 2026-12-10.
+`vendor/waveshare/INA219.py`, the unmodified vendor script, still has to be copied in from aletheia (issue 01).
+
+Run the tests: `cd tiwaz && python3 -m pytest -q`

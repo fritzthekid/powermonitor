@@ -1,0 +1,14 @@
+[Unit]
+Description=powermonitor BLE logger (Nano 33 BLE witness)
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+User=eduard
+# Placeholder paths: venv Python and script location (real paths come from the deployment chain, issue 01/05)
+ExecStart=/home/eduard/venv-ble/bin/python /home/eduard/powermonitor/powermonitor_ble.py --log /home/eduard/powermonitor-ble.log
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
