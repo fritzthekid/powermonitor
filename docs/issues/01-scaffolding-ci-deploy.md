@@ -2,6 +2,10 @@
 
 Owner of this issue: Claude Code (end to end). Read `docs/STATE.md` first.
 
+**Parked** (2026-12-10, GitHub #1). The focus is now aletheia and the UPS HAT (issues 02/03). The work so far is on branch
+`parked/issue-01-scaffolding-deploy`: src layout, `make test/lint/deploy/rollback`, the deploy tool with tests, and CI.
+The tiwaz deployment and the Nano wait until this is resumed.
+
 ## Goal
 
 A single repository with a reproducible local test run and a safe, repeatable deployment to the two Raspberry Pis
