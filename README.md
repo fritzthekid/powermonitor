@@ -16,5 +16,7 @@ The project was called "netzwaechter" until 2026-12-10.
 
 Run the tests: `python3 -m pytest -q` (needs pytest).
 
+Development, CI and deployment: `docs/DEVELOPMENT.md` (`make test`, `make lint`, `make deploy`).
+
 aletheia / UPS HAT tools (issue 02): `src/powermonitor/` (INA219 reader, probe, analysis), `bin/ups-probe`,
 `bin/ups-analyze`; measurements in `docs/HAT-MEASUREMENTS.md`.

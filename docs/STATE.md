@@ -30,6 +30,9 @@ The BLE chain (Nano -> tiwaz) was built first, as a powerbank-based experiment. 
   `timedatectl show -p NTPSynchronized --value`.
 - Serial console enabled (`enable_uart=1`, `console=serial0,115200` in `/boot/firmware/cmdline.txt`), used with
   `tio /dev/ttyUSB0`. This is the rescue path when Wi-Fi is down.
+- Old `/usr/local/bin/undervolt-guard.sh` + `undervolt-guard.service` (active): watches `vcgencmd get_throttled`,
+  which cannot see an outage behind the HAT; replaced by the powermonitor guard (issue 03). Also
+  `/usr/local/bin/wlan-guard.sh` (driver reload, cf. issue 04). sudo needs a password; `eduard` is in group `i2c`.
 - Tuning done: cloud-init disabled (`/etc/cloud/cloud-init.disabled`), swap off (`Mechanism=none` in
   `/etc/rpi/swap.conf`), persistent journal. Boot takes ~2 min (NetworkManager ~33–40 s).
 - Wi-Fi: Edimax EW-7811Un USB stick (RTL8188CUS, driver `rtl8192cu`), SSID `ubnt.Box`, power save off,
@@ -76,7 +79,8 @@ Vendor facts (address, charger 8.4 V 2 A, 5 V/2.5 A output, protections, open qu
 | Nano sketch | `nano/powermonitor/` | works (seen on phone and tiwaz); parked |
 | Vendor `INA219.py` | `vendor/waveshare/` (unmodified, from `UPS_HAT.7z`) | works on aletheia, behaves as described above |
 | INA219 reader, `ups-probe`, `ups-analyze` (issue 02) | `src/powermonitor/`, `bin/` | tests green on a dev machine; **not yet run on aletheia** |
-| UPS guard / power event logger for aletheia | — | **does not exist yet** (issue 03) |
+| UPS guard (`undervolt-guard`, issue 03) | `src/powermonitor/guard*.py`, `deploy/aletheia/` | tests green, code deployed to `~/powermonitor`; **not yet installed/running** (USER ACTION, `docs/DEVELOPMENT.md`) |
+| CI / deployment chain | `Makefile`, `.github/workflows/ci.yml` | runner itaka still registered to fb-slideshow (USER ACTION) |
 | Repo scaffolding, CI, deployment | — | **does not exist yet** (issue 01) |
 
 Log line format of the BLE logger (kept stable): `YYYY-MM-DD HH:MM:SS KIND key=value ...`, times inside a line in quotes;

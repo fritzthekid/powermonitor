@@ -1,0 +1,42 @@
+name: CI
+
+# Runs on the self-hosted runner on itaka (home LAN), which reaches aletheia over ssh.
+# Tests and lint run on every push to a branch; pushes to main are also deployed to aletheia
+# (code only: installing the unit/script needs sudo and is a USER ACTION).
+#
+# Deliberately no `pull_request` trigger: this repo is public, and pull requests from forks must
+# never run on itaka. Only people with write access can push branches here.
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+concurrency:
+  group: aletheia
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: [self-hosted, itaka]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tests (Python as on aletheia)
+        run: make test
+      - name: Lint and unit-file check
+        run: make lint
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, itaka]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Copy to aletheia
+        run: make deploy
+      - name: Check on aletheia
+        run: make check-aletheia
+      - name: Restart the guard
+        run: make restart
+      - name: Status
+        run: make status

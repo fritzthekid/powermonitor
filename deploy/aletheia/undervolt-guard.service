@@ -1,0 +1,14 @@
+[Unit]
+Description=powermonitor UPS guard: log mains outages, shut down cleanly on low battery
+
+[Service]
+# Install once (USER ACTION): sudo install -m 644 deploy/aletheia/undervolt-guard.service /etc/systemd/system/
+ExecStart=/usr/local/bin/undervolt-guard.sh
+LogsDirectory=powermonitor
+Restart=always
+RestartSec=5
+TimeoutStopSec=10
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

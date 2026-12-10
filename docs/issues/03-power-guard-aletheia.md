@@ -2,6 +2,24 @@
 
 Depends on issue 02 for threshold values (until then provisional defaults, clearly marked). Hardware steps are **USER ACTION**.
 
+GitHub: #3 (the owner's scope: reuse the fb-slideshow runner for deployment, adapt `undervolt-guard.sh` /
+`undervolt-guard.service`; nano/tiwaz out of scope). #4 was a duplicate created from this file and is closed.
+
+## Status (2026-12-10)
+
+Done in code. Each AC has `test_acN_*` tests in `tests/test_guard.py` and `tests/test_verify_units.py`.
+- Guard: `src/powermonitor/guard.py` (pure) and `guard_service.py` (loop, adapters). Started by
+  `deploy/aletheia/undervolt-guard.sh` from `undervolt-guard.service`; config `deploy/aletheia/guard.toml`
+  (`dry_run = true`, provisional thresholds).
+- Deployment chain: `Makefile` plus `.github/workflows/ci.yml` on the self-hosted runner itaka (fb-slideshow pattern),
+  `docs/DEVELOPMENT.md`.
+- Verified: `make test` (143 passed), `make lint`, `make deploy`, and `make check-aletheia` against aletheia
+  (imports and config valid with Python 3.13 on armv6l).
+- Not done / USER ACTION: move the runner to this repo, install the script and unit, optional sudoers rule,
+  dry-run day (`docs/DEVELOPMENT.md`). The guard has not run against the real INA219 yet.
+- Additional events beyond the ACs: `START`, `STOP` (clean marker), `HEARTBEAT`, `UNCLEAN_RESTART` (the guard
+  process died but the Pi kept running, recognised by `boot_id`).
+
 ## Goal
 
 On aletheia, record every mains outage and return with a trustworthy timestamp, detect unclean power loss at the next
@@ -44,6 +62,12 @@ injected time, no real I²C, no real shutdown.
   (not stated on the vendor wiki; see `docs/UPS-HAT-REFERENCE.md`), with
   time for a clean shutdown. Provisional default for development only: 6.6 V (2S pack; **to be replaced by data**).
 - Shutdown via `systemctl poweroff` through the injected function; the adapter is the only place that calls it.
+- Service and script keep the existing names `undervolt-guard.service` / `/usr/local/bin/undervolt-guard.sh`
+  (owner, #3); the script is a thin wrapper, and the logic is the tested Python package.
+- Deployment = rsync to `~/powermonitor` by CI on itaka; installing to `/usr/local/bin` and `/etc/systemd/system`
+  stays a USER ACTION (sudo needs a password on aletheia).
+- The provisional "on battery" condition is `current < battery_below_ma` (-10 mA), and "mains" is
+  `current > mains_above_ma` (-2 mA). The gap between them is the hysteresis.
 - Sign convention `current < 0` = running on battery is confirmed by both the vendor wiki and our measurements.
   Only the magnitude threshold is open.
 - Sampling interval 2 s default (configurable). Python, minimal dependencies, runs as a systemd service on aletheia.

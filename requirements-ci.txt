@@ -1,0 +1,3 @@
+# dev tools for make test / make lint (itaka); aletheia needs none of these
+pytest==9.2.0
+ruff==0.17.6

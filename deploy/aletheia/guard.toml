@@ -1,0 +1,16 @@
+# powermonitor UPS guard on aletheia (issue 03). Read by powermonitor.guard (validated at start).
+# Values marked PROVISIONAL depend on the measurements of issue 02 (docs/HAT-MEASUREMENTS.md).
+
+interval_s = 2.0        # seconds between samples
+loss_samples = 3        # N: consecutive "on battery" samples -> POWER_LOSS
+return_samples = 3      # M: consecutive "mains" samples -> POWER_RETURN
+low_samples = 3         # K: consecutive samples below shutdown_v (on battery) -> shutdown
+error_samples = 10      # E: consecutive read errors -> SENSOR_ERROR
+
+battery_below_ma = -10.0  # PROVISIONAL: on battery when current < -10 mA (expected ~ -200 mA; -20 mA seen once)
+mains_above_ma = -2.0     # PROVISIONAL: on mains when current > -2 mA (float current on mains: +8..+40 mA)
+
+shutdown_v = 6.6        # PROVISIONAL: HAT cuts off at ~5.6 V (HY2120-OB, 2.80 V/cell); replace with the discharge run
+heartbeat_s = 60.0      # HEARTBEAT line every 60 s (unclean-boot detection); 0 = off
+
+dry_run = true          # log LOW_BATTERY_SHUTDOWN but do not power off. Set false only after a dry-run day (USER ACTION)

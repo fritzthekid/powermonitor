@@ -3,6 +3,7 @@
 import io
 import re
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -185,6 +186,6 @@ def test_ac5_read_error_resets_low_count():
 
 
 def test_ac5_probe_contains_no_shutdown_call():
-    src = open(probe.__file__).read()
+    src = Path(probe.__file__).read_text()
     for word in ("poweroff", "reboot", "shutdown", "halt", "systemctl", "subprocess", "os.system"):
         assert word not in src, word
