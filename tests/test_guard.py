@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from powermonitor.fakebus import FakeBus
 from powermonitor.guard import (
     BATTERY,
     CRITICAL,
@@ -410,23 +411,33 @@ def test_ac8_read_tail_of_fake_log_file(tmp_path):
 def test_ac8_service_writes_unclean_boot_then_start(tmp_path, monkeypatch):
     from powermonitor import guard_service
 
-    logf = tmp_path / "guard.log"
-    logf.write_text("\n".join(log(START_A, "HEARTBEAT state=BATTERY")) + "\n")
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "alive").write_text(
+        "2026-12-10 18:00:01 HEARTBEAT state=BATTERY bus_v=7.4 current_ma=-200 boot_id=aaaa time_synced=yes\n"
+    )
     cfgf = tmp_path / "g.toml"
     cfgf.write_text("heartbeat_s = 0\n")
     monkeypatch.setattr(guard_service, "boot_id", lambda: "bbbb")
     monkeypatch.setattr(guard_service, "NtpSynced", lambda: lambda: False)
-    monkeypatch.setattr(
-        "powermonitor.adapters.i2c.open_bus", lambda n: __import__("powermonitor.fakebus").fakebus.FakeBus()
-    )
+    monkeypatch.setattr("powermonitor.adapters.i2c.open_bus", lambda n: FakeBus())
 
     def stop(*a, **k):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(guard_service, "run", stop)
     with pytest.raises(KeyboardInterrupt):
-        guard_service.main(["--config", str(cfgf), "--log", str(logf)])
-    new = logf.read_text().splitlines()[2:]
+        guard_service.main(
+            [
+                "--config",
+                str(cfgf),
+                "--log-dir",
+                str(tmp_path / "log"),
+                "--state-dir",
+                str(tmp_path / "state"),
+            ]
+        )
+    (day,) = (tmp_path / "log").glob("*.log")
+    new = day.read_text().splitlines()
     assert [line.split()[2] for line in new] == ["UNCLEAN_BOOT", "START", "STOP"]
     assert 'last_heartbeat="2026-12-10 18:00:01"' in new[0]
 
@@ -489,16 +500,13 @@ def test_ac10_wrapper_starts_guard_with_repo_config():
 
 
 def test_ac10_sigterm_path_writes_stop(tmp_path, monkeypatch):
-    """systemd stops the service with SIGTERM -> SystemExit -> STOP line (the clean marker)."""
+    """systemd stops the service with SIGTERM -> SystemExit -> STOP in the log and the alive file."""
     from powermonitor import guard_service
 
-    logf = tmp_path / "guard.log"
     cfgf = tmp_path / "g.toml"
     cfgf.write_text("")
     monkeypatch.setattr(guard_service, "NtpSynced", lambda: lambda: True)
-    monkeypatch.setattr(
-        "powermonitor.adapters.i2c.open_bus", lambda n: __import__("powermonitor.fakebus").fakebus.FakeBus()
-    )
+    monkeypatch.setattr("powermonitor.adapters.i2c.open_bus", lambda n: FakeBus())
     handlers = {}
     monkeypatch.setattr(guard_service.signal, "signal", lambda sig, h: handlers.__setitem__(sig, h))
 
@@ -507,6 +515,11 @@ def test_ac10_sigterm_path_writes_stop(tmp_path, monkeypatch):
 
     monkeypatch.setattr(guard_service, "run", run_until_sigterm)
     with pytest.raises(SystemExit):
-        guard_service.main(["--config", str(cfgf), "--log", str(logf)])
-    assert logf.read_text().splitlines()[-1].split()[2] == "STOP"
-    assert previous_run(logf.read_text().splitlines(), "x") is None
+        guard_service.main(
+            ["--config", str(cfgf), "--log-dir", str(tmp_path / "log"), "--state-dir", str(tmp_path / "st")]
+        )
+    (day,) = (tmp_path / "log").glob("*.log")
+    assert day.read_text().splitlines()[-1].split()[2] == "STOP"
+    alive = (tmp_path / "st" / "alive").read_text()
+    assert alive.split()[2] == "STOP" and "boot_id=" in alive
+    assert previous_run([alive], "x") is None

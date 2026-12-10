@@ -18,7 +18,7 @@ Log mains (power-grid) outages of a small home setup with exact timestamps, and 
 ```
 
 The BLE chain (Nano -> tiwaz) was built first, as a powerbank-based experiment. With the UPS HAT it is **optional**
-(see issue 05).
+(see `docs/issues/parked-ble-watcher-integration.md`).
 
 ## 3. Hosts and hardware
 
@@ -62,7 +62,7 @@ Vendor facts (address, charger 8.4 V 2 A, 5 V/2.5 A output, protections, open qu
 - Python venv with `bleak`. Hosts the BLE logger (see below).
 
 ### Arduino Nano 33 BLE Sense Rev2 (nRF52840, NINA-B306)
-**Parked** (owner decision 2026-12-10): no Nano work until issue 05 is picked up again.
+**Parked** (owner decision 2026-12-10): no Nano work until the parked BLE issue is picked up again.
 - Advertises as `netzwaechter` (current firmware; the renamed source says `powermonitor`, which takes effect only after re-flashing; the logger matches on the address, not the name), BLE address `94:8A:4A:F1:28:39`, manufacturer data company id `0xFFFF`:
   `uint16 mV (LE)`, `uint16 seq (LE)`, new packet every 2 s (the radio repeats each packet several times per second).
 - `mV = analogRead(A0, 12 bit) * 6600 / 4095` (100k/100k divider). Without a divider A0 reads noise.
@@ -80,7 +80,8 @@ Vendor facts (address, charger 8.4 V 2 A, 5 V/2.5 A output, protections, open qu
 | Vendor `INA219.py` | `vendor/waveshare/` (unmodified, from `UPS_HAT.7z`) | works on aletheia, behaves as described above |
 | INA219 reader, `ups-probe`, `ups-analyze` (issue 02) | `src/powermonitor/`, `bin/` | tests green on a dev machine; **not yet run on aletheia** |
 | UPS guard (`undervolt-guard`, issue 03) | `src/powermonitor/guard*.py`, `deploy/aletheia/` | tests green, code deployed to `~/powermonitor`; **not yet installed/running** (USER ACTION, `docs/DEVELOPMENT.md`) |
-| CI / deployment chain | `Makefile`, `.github/workflows/ci.yml` | runner itaka still registered to fb-slideshow (USER ACTION) |
+| CI / deployment chain | `Makefile`, `.github/workflows/ci.yml` | works: push to `main` → tests on itaka → deploy + restart on aletheia |
+| Cloud logging (issue #5) | `src/powermonitor/cloud.py`, `logstore.py` | tests green; needs the app password (USER ACTION) |
 | Repo scaffolding, CI, deployment | — | **does not exist yet** (issue 01) |
 
 Log line format of the BLE logger (kept stable): `YYYY-MM-DD HH:MM:SS KIND key=value ...`, times inside a line in quotes;

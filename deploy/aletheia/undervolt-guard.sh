@@ -7,4 +7,4 @@ export PYTHONPATH="$BASE/src"
 export PYTHONDONTWRITEBYTECODE=1
 exec /usr/bin/python3 -m powermonitor.guard_service \
     --config "$BASE/deploy/aletheia/guard.toml" \
-    --log /var/log/powermonitor/guard.log "$@"
+    --log-dir /var/log/powermonitor --state-dir /var/lib/powermonitor "$@"

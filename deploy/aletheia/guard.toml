@@ -14,3 +14,14 @@ shutdown_v = 6.6        # PROVISIONAL: HAT cuts off at ~5.6 V (HY2120-OB, 2.80 V
 heartbeat_s = 60.0      # HEARTBEAT line every 60 s (unclean-boot detection); 0 = off
 
 dry_run = true          # log LOW_BATTERY_SHUTDOWN but do not power off. Set false only after a dry-run day (USER ACTION)
+
+# --- issue #5: small log, cloud upload -------------------------------------------------------------
+reading_v_step = 0.1    # READING line only when bus_v moved >= 0.1 V since the last logged value
+reading_ma_step = 0.5   # ... or current moved >= 0.5 mA (events and STATUS are always logged)
+
+cloud_url = "https://cloud.orthos.selfhost.eu"   # Nextcloud; day files go to <cloud_dir>/YYYY-MM-DD.log
+cloud_user = "aletheia"
+cloud_dir = "voltage-log"
+cloud_password_file = "/etc/powermonitor/cloud.env"   # root-only, one line APP_PASSWORD=... (USER ACTION)
+upload_interval_s = 300.0   # at least every 5 min, and right after every event
+keep_days = 7               # local day files are only a buffer: deleted 7 days after a complete upload

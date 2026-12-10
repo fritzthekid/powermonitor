@@ -43,6 +43,15 @@ class Config:
     shutdown_v: float = 6.6  # PROVISIONAL: measured value from the discharge run replaces it
     heartbeat_s: float = 60.0  # 0 = no heartbeat
     dry_run: bool = True  # log the shutdown, do not call it
+    # issue #5: READING line only on change (0 = off), cloud upload of the day files
+    reading_v_step: float = 0.0  # log a READING when bus_v moved this much since the last logged value
+    reading_ma_step: float = 0.0  # ... or current_ma moved this much
+    cloud_url: str = ""  # Nextcloud base URL; empty = no upload
+    cloud_user: str = ""
+    cloud_dir: str = "voltage-log"
+    cloud_password_file: str = "/etc/powermonitor/cloud.env"  # line APP_PASSWORD=...; env APP_PASSWORD wins
+    upload_interval_s: float = 300.0  # upload at least this often (and right after every event)
+    keep_days: int = 7  # delete uploaded local day files older than this
 
 
 def load_config(text: str) -> Config:
@@ -60,6 +69,8 @@ def load_config(text: str) -> Config:
         default = known[name].default
         if isinstance(default, bool):
             ok = isinstance(value, bool)
+        elif isinstance(default, str):
+            ok = isinstance(value, str)
         elif isinstance(default, int):
             ok = isinstance(value, int) and not isinstance(value, bool)
         else:
@@ -85,6 +96,14 @@ def validate(cfg: Config) -> None:
         problems.append("battery_below_ma must be negative (negative current = discharging)")
     if not cfg.battery_below_ma < cfg.mains_above_ma:
         problems.append("battery_below_ma must be below mains_above_ma (hysteresis)")
+    if cfg.reading_v_step < 0 or cfg.reading_ma_step < 0:
+        problems.append("reading_v_step and reading_ma_step must be >= 0 (0 = off)")
+    if cfg.upload_interval_s <= 0:
+        problems.append("upload_interval_s must be > 0")
+    if cfg.keep_days < 1:
+        problems.append("keep_days must be >= 1")
+    if cfg.cloud_url and not (cfg.cloud_url.startswith("https://") and cfg.cloud_user):
+        problems.append("cloud_url must start with https:// and needs cloud_user")
     if not CUTOFF_V < cfg.shutdown_v < FULL_V:
         problems.append(f"shutdown_v must be above the HAT cut-off {CUTOFF_V} V and below {FULL_V} V")
     if problems:
@@ -134,6 +153,7 @@ class Guard:
         self.shutdown_requested = False
         self.last_heartbeat: float | None = None
         self.last_sample = None
+        self.logged: tuple[float, float] | None = None  # values of the last line that carried a reading
 
     def step(self, mono: float, wall: datetime, sample) -> Result:
         """One sample: (bus_v, current_ma) or None for a read error. mono = monotonic seconds."""
@@ -142,8 +162,36 @@ class Guard:
             self._error(r, "read error" if sample is None else "implausible")
         else:
             self._sample(r, mono, wall, sample)
+            self._reading(r, sample)
         self._heartbeat(r, mono)
         return r
+
+    def _reading(self, r: Result, sample) -> None:
+        """READING only when a value changed enough since the last logged one (issue #5).
+        Event lines carry the values too, so they count as logged."""
+        if any("bus_v" in kv for _, kv in r.events):
+            self.logged = sample
+            return
+        if not (self.cfg.reading_v_step or self.cfg.reading_ma_step):
+            return
+        bus_v, current_ma = sample
+        if self.logged is not None:
+            dv, di = abs(bus_v - self.logged[0]), abs(current_ma - self.logged[1])
+            v_moved = self.cfg.reading_v_step and dv >= self.cfg.reading_v_step - 1e-9
+            i_moved = self.cfg.reading_ma_step and di >= self.cfg.reading_ma_step - 1e-9
+            if not (v_moved or i_moved):
+                return
+        self.logged = sample
+        r.events.append(("READING", {"state": self.state, "bus_v": bus_v, "current_ma": current_ma}))
+
+    def status(self) -> tuple[str, dict]:
+        """Current status on request (SIGUSR1), whatever changed or not."""
+        kv = {"state": self.state}
+        if self.last_sample is not None and not self.sensor_failed:
+            kv["bus_v"], kv["current_ma"] = self.last_sample
+            self.logged = self.last_sample
+        kv["errors"] = self.errors
+        return "STATUS", kv
 
     def _error(self, r: Result, reason: str) -> None:
         self.errors += 1
@@ -252,8 +300,8 @@ def previous_run(lines: list[str], boot_id: str) -> tuple[str, dict] | None:
     if last[2] in CLEAN_LAST:
         return None
     last_time = datetime.strptime(f"{last[0]} {last[1]}", TIME_FMT)
-    prev_boot = None
-    for line in reversed(lines):
+    prev_boot = next((x[8:] for x in last if x.startswith("boot_id=")), None)  # alive line carries it
+    for line in reversed(lines if prev_boot is None else []):
         p = line.split()
         if len(p) > 2 and p[2] == "START":
             prev_boot = next((x[8:] for x in p if x.startswith("boot_id=")), None)

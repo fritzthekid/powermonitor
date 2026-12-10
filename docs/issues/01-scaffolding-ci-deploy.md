@@ -47,4 +47,4 @@ A single repository with a reproducible local test run and a safe, repeatable de
 - Docker/Kubernetes, packaging as .deb, cloud logging, dashboards, alerting by mail/push.
 - Automated hardware-in-the-loop tests (hardware checks are documented manual steps).
 - Changing the behaviour of the BLE logger (only moving/packaging it).
-- Nano build/flash tooling (`make nano-build`, `make nano-flash`). The Nano is parked; this moved to issue 05.
+- Nano build/flash tooling (`make nano-build`, `make nano-flash`). The Nano is parked; this moved to `parked-ble-watcher-integration.md`.

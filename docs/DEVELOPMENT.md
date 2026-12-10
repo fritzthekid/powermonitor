@@ -10,7 +10,8 @@ runs the tests on every push and, on `main`, deploys the code to aletheia over s
 | `make deploy` | rsync `src/ bin/ deploy/aletheia/` to `aletheia:~/powermonitor` (user files only, no sudo) | ssh |
 | `make check-aletheia` | on aletheia: import the code, validate `guard.toml`, compare the installed script/unit with the repo copies | ssh |
 | `make restart` | `sudo -n systemctl restart undervolt-guard.service` (warns if the sudoers rule is missing) | sudoers rule |
-| `make status` | service status, last lines of `/var/log/powermonitor/guard.log` | ssh |
+| `make status` | service status, alive file, last lines of today's log `/var/log/powermonitor/YYYY-MM-DD.log` | ssh |
+| `make status-now` | the guard logs a `STATUS` line now (SIGUSR1) and uploads | sudoers rule |
 | `make ci` | test + deploy + check-aletheia + restart | |
 
 CI (`.github/workflows/ci.yml`): `make test lint` on every push; on `main` also deploy, check, restart and status.
@@ -23,8 +24,13 @@ There is no `pull_request` trigger because the repo is public and forks must nev
 /usr/local/bin/undervolt-guard.sh             installed by hand (USER ACTION), starts:
 ~/powermonitor/src/powermonitor/guard_service.py   copied by make deploy (CI)
 ~/powermonitor/deploy/aletheia/guard.toml          thresholds, dry_run (copied by make deploy)
-/var/log/powermonitor/guard.log                    event log (POWER_LOSS, POWER_RETURN, ...)
+/var/log/powermonitor/YYYY-MM-DD.log               day files: buffer for the cloud (issue #5), deleted 7 days after upload
+/var/lib/powermonitor/alive                        last HEARTBEAT / STOP (unclean-end detection)
+/etc/powermonitor/cloud.env                        APP_PASSWORD=... for Nextcloud (root, 600; USER ACTION)
+Nextcloud: aletheia / voltage-log/YYYY-MM-DD.log   the log (issue #5)
 ```
+
+The old `/var/log/powermonitor/guard.log` (issue 03) is no longer written. Delete it whenever you like.
 
 The service runs as root (I²C and poweroff). It runs code from `~/powermonitor`, which `eduard` can write to; this is
 acceptable because `eduard` already has sudo. Code changes reach the guard after `make restart`.
@@ -73,6 +79,27 @@ ssh -t aletheia 'echo "eduard ALL=(root) NOPASSWD: /usr/bin/systemctl restart un
    `ssh aletheia tail -20 /var/log/powermonitor/guard.log` with what you did and when.
 2. After issue 02's discharge run, replace the PROVISIONAL values in `deploy/aletheia/guard.toml`
    (`battery_below_ma`, `mains_above_ma`, `shutdown_v`), then set `dry_run = false`, via a commit to `main` (CI deploys it).
+
+## USER ACTION 4: cloud logging (issue #5)
+
+1. In Nextcloud (`cloud.orthos.selfhost.eu`) as user `aletheia`: Settings → Security → create an app password.
+2. Store it on aletheia (it asks for your sudo password, then reads the app password without echoing it):
+   ```
+   ssh -t aletheia 'sudo install -d -m 700 /etc/powermonitor && read -rsp "app password: " pw && echo &&
+     printf "APP_PASSWORD=%s\n" "$pw" | sudo tee /etc/powermonitor/cloud.env >/dev/null &&
+     sudo chmod 600 /etc/powermonitor/cloud.env'
+   ```
+3. Install the updated wrapper. `make check-aletheia` warns until you do; the old one keeps working meanwhile:
+   ```
+   ssh -t aletheia 'sudo install -m 755 powermonitor/deploy/aletheia/undervolt-guard.sh /usr/local/bin/ &&
+     sudo systemctl restart undervolt-guard.service'
+   ```
+4. Optional, for `make status-now`: allow the signal in the same sudoers file:
+   ```
+   ssh -t aletheia 'echo "eduard ALL=(root) NOPASSWD: /usr/bin/systemctl kill -s USR1 undervolt-guard.service" |
+     sudo tee -a /etc/sudoers.d/powermonitor-guard >/dev/null && sudo visudo -cf /etc/sudoers.d/powermonitor-guard'
+   ```
+5. Check: `make status` shows `START ... cloud=on`; in Nextcloud, `voltage-log/` has today's file.
 
 The guard, `ups-probe` and the old `ups_hat_log.py` may run at the same time. They all write the same calibration
 values to the INA219, so they don't disturb each other.

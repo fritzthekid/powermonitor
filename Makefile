@@ -6,7 +6,8 @@
 #   make check-aletheia  on aletheia: import + validate the guard config with its Python, and compare
 #                        the installed /usr/local/bin/undervolt-guard.sh and unit with the repo copies
 #   make restart         restart undervolt-guard.service (needs the sudoers rule, see docs/DEVELOPMENT.md)
-#   make status          service status and the last lines of the guard log
+#   make status          service status, alive file and the last lines of today's log
+#   make status-now      ask the guard for a STATUS line now (SIGUSR1; needs the sudoers rule)
 #   make ci              test + deploy + check-aletheia + restart (what CI runs on main)
 #
 # Never reboots or powers off anything, never touches network or firewall config.
@@ -22,7 +23,7 @@ SSH  := ssh -o BatchMode=yes -o ConnectTimeout=10
 RSYNC := rsync -rlt --delete --exclude __pycache__ -e "$(SSH)"
 REMOTE_PY := cd $(DEPLOY_DIR) && PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 python3
 
-.PHONY: test lint deploy check-aletheia restart status ci clean
+.PHONY: test lint deploy check-aletheia restart status status-now ci clean
 
 $(VENV)/.stamp: requirements-ci.txt
 	$(UV) venv -q --clear --python $(PYTHON_VERSION) $(VENV)
@@ -57,7 +58,12 @@ restart:
 	  echo "::warning::could not restart undervolt-guard.service (no sudoers rule yet?); restart it by hand"
 
 status:
-	@$(SSH) $(ALETHEIA) 'systemctl status --no-pager undervolt-guard.service | head -5; tail -5 /var/log/powermonitor/guard.log 2>/dev/null || true'
+	@$(SSH) $(ALETHEIA) 'systemctl status --no-pager undervolt-guard.service | head -5; \
+	  cat /var/lib/powermonitor/alive 2>/dev/null; tail -5 /var/log/powermonitor/$$(date +%F).log 2>/dev/null || true'
+
+status-now:
+	@$(SSH) $(ALETHEIA) 'sudo -n systemctl kill -s USR1 undervolt-guard.service && sleep 3 && \
+	  tail -1 /var/log/powermonitor/$$(date +%F).log'
 
 ci: test deploy check-aletheia restart
 

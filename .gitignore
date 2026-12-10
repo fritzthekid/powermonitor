@@ -5,3 +5,5 @@ __pycache__/
 .venv/
 .venv-ci/
 bck/
+app_password.txt
+*.env

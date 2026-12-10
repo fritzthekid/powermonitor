@@ -4,7 +4,7 @@ Project: **powermonitor** (formerly "netzwaechter") — power-outage logging for
 plus an optional BLE watcher chain (Arduino Nano 33 BLE -> Raspberry Pi 4 "tiwaz").
 Read `docs/STATE.md` first, then `docs/UPS-HAT-REFERENCE.md` (vendor facts), `docs/DEVELOPMENT.md` and `docs/issues/`.
 Current focus: **aletheia + UPS HAT** (issues 02, 03). Parked: issue 01 (scaffolding/deploy, branch
-`parked/issue-01-scaffolding-deploy`), the Nano / BLE chain and tiwaz (issue 05). Do not work on them unless asked.
+`parked/issue-01-scaffolding-deploy`), the Nano / BLE chain and tiwaz (`docs/issues/parked-ble-watcher-integration.md`). Do not work on them unless asked.
 
 ## Working rules
 

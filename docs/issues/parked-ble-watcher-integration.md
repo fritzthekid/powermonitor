@@ -1,6 +1,6 @@
-# 05 — (optional, parked) Integrate and harden the BLE watcher (Nano -> tiwaz)
+# (parked) Integrate and harden the BLE watcher (Nano -> tiwaz)
 
-**Parked** by the owner on 2026-12-10. Do not work on the Nano or this issue until it is picked up again.
+**Parked** by the owner on 2026-12-10 (was "issue 05"; GitHub #5 is the cloud logging). Do not work on the Nano or this issue until it is picked up again.
 
 Independent witness for mains outages: the Nano is powered from a wall adapter on the monitored socket; silence = outage.
 Low priority now that the HAT can report outages itself, but the code exists and works.
