@@ -195,7 +195,7 @@ def main(argv=None) -> int:
 
     from powermonitor.adapters.i2c import open_bus
 
-    ina = INA219(open_bus(a.bus), a.addr)
+    ina = INA219(open_bus(a.bus), a.addr, cfg.shunt_ohm)
     log_dir = Path(a.log).parent if a.log else Path(a.log_dir)
     alive = AliveFile(Path(a.state_dir) / "alive")
     me = boot_id()
@@ -214,6 +214,7 @@ def main(argv=None) -> int:
             boot_id=me,
             dry_run="yes" if cfg.dry_run else "no",
             shutdown_v=cfg.shutdown_v,
+            shunt_ohm=cfg.shunt_ohm,
             interval_s=cfg.interval_s,
             cloud="on" if uploader else "off",
         )

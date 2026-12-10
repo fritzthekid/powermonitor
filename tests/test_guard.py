@@ -523,3 +523,21 @@ def test_ac10_sigterm_path_writes_stop(tmp_path, monkeypatch):
     alive = (tmp_path / "st" / "alive").read_text()
     assert alive.split()[2] == "STOP" and "boot_id=" in alive
     assert previous_run([alive], "x") is None
+
+
+# --- follow-up: shunt correction ----------------------------------------------------------------
+@pytest.mark.parametrize("text", ["shunt_ohm = 0", "shunt_ohm = -0.01", "shunt_ohm = 2.0"])
+def test_shunt_invalid_shunt_ohm_is_rejected(text):
+    with pytest.raises(ConfigError):
+        load_config(text)
+
+
+def test_shunt_repo_config_uses_real_mA_thresholds():
+    cfg = load_config((Path(__file__).resolve().parent.parent / "deploy/aletheia/guard.toml").read_text())
+    assert cfg.shunt_ohm == 0.01
+    g = Guard(cfg)
+    # values seen on aletheia, scaled x10: -183 mA on battery, +80 mA float on mains
+    kinds = [k for i in range(4) for k, _ in g.step(i * 2, datetime(2026, 12, 10), (8.39, -183.0)).events]
+    assert "POWER_LOSS" in kinds
+    kinds = [k for i in range(4) for k, _ in g.step(10 + i * 2, datetime(2026, 12, 10), (8.43, 80.0)).events]
+    assert "POWER_RETURN" in kinds

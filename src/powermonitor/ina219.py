@@ -9,6 +9,10 @@ calibration 4096 for a 0.1 Ω shunt (schematic R1 = 0.1 Ω), current LSB 0.1 mA,
 config 0x3EEF (32 V range, gain /8 = ±320 mV, 12 bit × 32 samples, continuous).
 Differences from the vendor script: two's complement uses 65536 (vendor: 65535),
 and the raw registers are kept so that calibration or shunt problems are visible in the data.
+
+Shunt correction: the registers stay as the vendor sets them (scaled for 0.1 Ω). If the real shunt differs,
+`shunt_ohm` rescales current and power in software (factor 0.1 / shunt_ohm). The shunt voltage is physical
+and is not rescaled. aletheia's HAT reads 10× too low, so it uses 0.01 Ω (docs/HAT-MEASUREMENTS.md).
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ SHUNT_LSB_MV = 0.01  # 10 µV
 BUS_LSB_V = 0.004  # 4 mV, after >> 3
 CURRENT_LSB_MA = 0.1
 POWER_LSB_W = 0.002
+VENDOR_SHUNT_OHM = 0.1  # what CALIBRATION is computed for
 
 
 def to_signed16(value: int) -> int:
@@ -61,21 +66,25 @@ class Sample:
     raw: Raw
 
 
-def scale(raw: Raw) -> Sample:
+def scale(raw: Raw, shunt_ohm: float = VENDOR_SHUNT_OHM) -> Sample:
+    if shunt_ohm <= 0:
+        raise ValueError(f"shunt_ohm must be > 0: {shunt_ohm!r}")
+    f = VENDOR_SHUNT_OHM / shunt_ohm
     return Sample(
         bus_v=(raw.bus >> 3) * BUS_LSB_V,
         shunt_mv=to_signed16(raw.shunt) * SHUNT_LSB_MV,
-        current_ma=to_signed16(raw.current) * CURRENT_LSB_MA,
-        power_w=raw.power * POWER_LSB_W,  # power register is unsigned
+        current_ma=to_signed16(raw.current) * CURRENT_LSB_MA * f,
+        power_w=raw.power * POWER_LSB_W * f,  # power register is unsigned
         overflow=bool(raw.bus & 0x1),
         raw=raw,
     )
 
 
 class INA219:
-    def __init__(self, bus, addr: int = DEFAULT_ADDR):
+    def __init__(self, bus, addr: int = DEFAULT_ADDR, shunt_ohm: float = VENDOR_SHUNT_OHM):
         self.bus = bus
         self.addr = addr
+        self.shunt_ohm = shunt_ohm
 
     def _read(self, reg: int) -> int:
         msb, lsb = self.bus.read_i2c_block_data(self.addr, reg, 2)
@@ -104,4 +113,4 @@ class INA219:
         )
 
     def read(self) -> Sample:
-        return scale(self.read_raw())
+        return scale(self.read_raw(), self.shunt_ohm)

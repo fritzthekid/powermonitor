@@ -121,3 +121,30 @@ def test_ac3_read_error_propagates_as_oserror():
 def test_ac3_wrong_address_fails_like_hardware():
     with pytest.raises(OSError):
         INA219(FakeBus(), addr=0x40).read()
+
+
+# --- follow-up: shunt correction (factor 10, docs/HAT-MEASUREMENTS.md) ---------------------------
+def test_shunt_default_is_vendor_scaling():
+    raw = Raw(shunt=0xFF49, bus=2101 << 3, current=0xFF49, power=77, cal=CALIBRATION)  # -18.3 mA as read
+    assert scale(raw).current_ma == pytest.approx(-18.3)
+
+
+def test_shunt_0_01_ohm_scales_current_and_power_by_10_not_voltages():
+    raw = Raw(shunt=0xFF49, bus=2101 << 3, current=0xFF49, power=77, cal=CALIBRATION)
+    s = scale(raw, shunt_ohm=0.01)
+    assert (s.current_ma, s.power_w) == pytest.approx((-183.0, 1.54))
+    assert (s.bus_v, s.shunt_mv) == pytest.approx((8.404, -1.83))
+    assert s.raw == raw
+
+
+def test_shunt_reader_uses_its_shunt_and_keeps_vendor_registers():
+    b = bus_with(shunt=218, bus=2098 << 3, current=218, power=91)
+    assert INA219(b, shunt_ohm=0.01).read().current_ma == pytest.approx(218.0)
+    INA219(b, shunt_ohm=0.01).configure()
+    assert b.regs[REG_CALIBRATION] == CALIBRATION
+
+
+@pytest.mark.parametrize("bad", [0, -0.1])
+def test_shunt_must_be_positive(bad):
+    with pytest.raises(ValueError):
+        scale(Raw(0, 0, 0, 0, CALIBRATION), shunt_ohm=bad)

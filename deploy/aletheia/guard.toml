@@ -7,8 +7,11 @@ return_samples = 3      # M: consecutive "mains" samples -> POWER_RETURN
 low_samples = 3         # K: consecutive samples below shutdown_v (on battery) -> shutdown
 error_samples = 10      # E: consecutive read errors -> SENSOR_ERROR
 
-battery_below_ma = -10.0  # PROVISIONAL: on battery when current < -10 mA (expected ~ -200 mA; -20 mA seen once)
-mains_above_ma = -2.0     # PROVISIONAL: on mains when current > -2 mA (float current on mains: +8..+40 mA)
+shunt_ohm = 0.01        # the HAT reads 10x too low with the vendor's 0.1 ohm (voltage steps, docs/HAT-MEASUREMENTS.md).
+                        # All currents below and in the log are real mA.
+
+battery_below_ma = -100.0  # PROVISIONAL: on battery when current < -100 mA (seen: -182..-222 mA)
+mains_above_ma = -20.0     # PROVISIONAL: on mains when current > -20 mA (float on mains: +54..+390 mA)
 
 shutdown_v = 6.6        # PROVISIONAL: HAT cuts off at ~5.6 V (HY2120-OB, 2.80 V/cell); replace with the discharge run
 heartbeat_s = 60.0      # HEARTBEAT line every 60 s (unclean-boot detection); 0 = off
@@ -17,7 +20,7 @@ dry_run = true          # log LOW_BATTERY_SHUTDOWN but do not power off. Set fal
 
 # --- issue #5: small log, cloud upload -------------------------------------------------------------
 reading_v_step = 0.1    # READING line only when bus_v moved >= 0.1 V since the last logged value
-reading_ma_step = 0.5   # ... or current moved >= 0.5 mA (events and STATUS are always logged)
+reading_ma_step = 5.0   # ... or current moved >= 5 mA (= the issue's 0.5 mA as read before the shunt correction)
 
 cloud_url = "https://cloud.orthos.selfhost.eu"   # Nextcloud; day files go to <cloud_dir>/YYYY-MM-DD.log
 cloud_user = "aletheia"

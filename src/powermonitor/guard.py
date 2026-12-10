@@ -18,7 +18,7 @@ from datetime import datetime
 MAINS, BATTERY, CRITICAL = "MAINS", "BATTERY", "CRITICAL"
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
 
-# Plausibility limits (INA219 range with this calibration: bus 0..32 V, current ±3.2 A)
+# Plausibility limits in real units (after the shunt correction). Charging ≈ 2 A at most, the Pi < 1 A.
 MIN_BUS_V, MAX_BUS_V = 0.0, 12.0
 MAX_ABS_CURRENT_MA = 3200.0
 
@@ -43,6 +43,7 @@ class Config:
     shutdown_v: float = 6.6  # PROVISIONAL: measured value from the discharge run replaces it
     heartbeat_s: float = 60.0  # 0 = no heartbeat
     dry_run: bool = True  # log the shutdown, do not call it
+    shunt_ohm: float = 0.1  # real shunt; 0.1 = vendor scaling. Currents and thresholds are in real mA
     # issue #5: READING line only on change (0 = off), cloud upload of the day files
     reading_v_step: float = 0.0  # log a READING when bus_v moved this much since the last logged value
     reading_ma_step: float = 0.0  # ... or current_ma moved this much
@@ -90,6 +91,8 @@ def validate(cfg: Config) -> None:
     for name in ("loss_samples", "return_samples", "low_samples", "error_samples"):
         if getattr(cfg, name) < 1:
             problems.append(f"{name} must be >= 1")
+    if not 0 < cfg.shunt_ohm <= 1:
+        problems.append("shunt_ohm must be > 0 and <= 1")
     if cfg.heartbeat_s < 0:
         problems.append("heartbeat_s must be >= 0")
     if not cfg.battery_below_ma < 0:

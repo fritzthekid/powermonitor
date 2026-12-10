@@ -66,8 +66,8 @@ injected time, no real I²C, no real shutdown.
   (owner, #3); the script is a thin wrapper, and the logic is the tested Python package.
 - Deployment = rsync to `~/powermonitor` by CI on itaka; installing to `/usr/local/bin` and `/etc/systemd/system`
   stays a USER ACTION (sudo needs a password on aletheia).
-- The provisional "on battery" condition is `current < battery_below_ma` (-10 mA), and "mains" is
-  `current > mains_above_ma` (-2 mA). The gap between them is the hysteresis.
+- The provisional "on battery" condition is `current < battery_below_ma` (-10 mA as read; since the shunt correction -100 mA real, `shunt_ohm = 0.01`), and "mains" is
+  `current > mains_above_ma` (-2 mA, now -20 mA real). The gap between them is the hysteresis.
 - Sign convention `current < 0` = running on battery is confirmed by both the vendor wiki and our measurements.
   Only the magnitude threshold is open.
 - Sampling interval 2 s default (configurable). Python, minimal dependencies, runs as a systemd service on aletheia.

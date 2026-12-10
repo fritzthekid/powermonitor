@@ -200,7 +200,8 @@ def test_ac2_repo_config_targets_the_owners_cloud():
         "aletheia",
         "voltage-log",
     )
-    assert (cfg.reading_v_step, cfg.reading_ma_step) == (0.1, 0.5)
+    # issue: ±0.5 mA as read = ±5 mA real after the shunt correction (shunt_ohm 0.01)
+    assert (cfg.reading_v_step, cfg.reading_ma_step, cfg.shunt_ohm) == (0.1, 5.0, 0.01)
 
 
 def test_ac2_password_from_env_wins_then_file(tmp_path):

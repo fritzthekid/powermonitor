@@ -65,6 +65,14 @@ Not run on aletheia yet: the probe against the real INA219 (USER ACTION, procedu
   run then confirms or refutes it. Also check which vendor demo package (`UPS_HAT.7z` or `UPS_HAT_V2.zip`) the
   script on aletheia came from.
 
+## Follow-up: shunt correction (2026-12-10)
+
+The voltage steps at four charger transitions show the current reads 10× too low (`docs/HAT-MEASUREMENTS.md`).
+Criterion: with `shunt_ohm` (default 0.1 Ω = vendor) current and power are scaled by 0.1 / shunt_ohm, the shunt
+voltage and the registers stay unchanged; the guard uses `shunt_ohm = 0.01` and real-mA thresholds.
+Tests: `test_shunt_*` in `tests/test_ina219.py` and `tests/test_guard.py`. `ups-probe` keeps the vendor scaling
+(its logs stay comparable with the earlier data).
+
 ## Non-goals
 
 - Computing a real state of charge from voltage (no reliable model for these cells under load).
