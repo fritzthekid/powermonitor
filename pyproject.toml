@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "powermonitor"
+version = "0.1.0"
+description = "Mains outage logging for a Raspberry Pi with a UPS HAT, plus an optional BLE witness"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+ble = ["bleak"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "deploy"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = ["vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

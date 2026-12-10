@@ -10,7 +10,7 @@ A single repository with a reproducible local test run and a safe, repeatable de
 ## Acceptance criteria
 
 1. `make test` runs all unit tests on a normal Linux machine **without** Bluetooth, I²C or root, and fails on any red test.
-   The existing 25 tests in `tiwaz/test_powermonitor_ble.py` pass unchanged.
+   The existing 25 BLE logger tests (now `tests/test_ble.py`) pass unchanged apart from the import line and formatting.
 2. `make lint` runs a linter/formatter check (ruff or equivalent) and a unit-file check (`systemd-analyze verify` for
    every `*.service`, skipped with a clear message if the tool is missing).
 3. Repository layout separates: `src/powermonitor/` (importable, hardware-free logic), `adapters/` or equivalent thin
@@ -44,3 +44,11 @@ A single repository with a reproducible local test run and a safe, repeatable de
 - Automated hardware-in-the-loop tests (hardware checks are documented manual steps).
 - Changing the behaviour of the BLE logger (only moving/packaging it).
 - Nano build/flash tooling (`make nano-build`, `make nano-flash`). The Nano is parked; this moved to issue 05.
+
+## Status (2026-12-10)
+
+Done in code: AC1–7 and AC8 (`docs/DEVELOPMENT.md`). Each AC has `test_acN_*` tests in `tests/test_deploy.py` and `tests/test_scaffolding.py`.
+Verified: `make test` (75 passed, 1 skipped), `make lint`, and `make deploy DRY_RUN=1` against both hosts (read-only state query).
+Open (**USER ACTION**): copy `vendor/waveshare/INA219.py` in (its test is skipped until then); create the venv on tiwaz,
+retire the old user unit and run the first real deploy (see `docs/DEVELOPMENT.md`); `make deploy HOST=aletheia`.
+Not verified: real deploy, rollback and idempotency on a host.

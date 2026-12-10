@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from powermonitor_ble import Monitor, format_event, is_target, parse_adv
+from powermonitor.ble import Monitor, format_event, is_target, parse_adv
 
 T0 = datetime(2026, 12, 7, 0, 0, 0, tzinfo=timezone(timedelta(hours=1)))
 
@@ -27,7 +27,7 @@ def test_ac1_duplicate_seq_yields_one_line():
 def test_ac1_duplicates_do_not_keep_outage_timer_alive():
     m = Monitor(gap=8)
     m.feed(0, w(0), 4900, 5)
-    m.feed(7, w(7), 4900, 5)                 # duplicate, no new seq
+    m.feed(7, w(7), 4900, 5)  # duplicate, no new seq
     assert kinds(m.tick(8.5, w(8.5))) == ["AUSFALL"]
 
 
@@ -35,7 +35,7 @@ def test_ac1_duplicates_do_not_keep_outage_timer_alive():
 def test_ac2_no_outage_before_gap_elapsed():
     m = Monitor(gap=8)
     m.feed(0, w(0), 4900, 1)
-    assert m.tick(8.0, w(8)) == []           # exactly gap is not yet an outage
+    assert m.tick(8.0, w(8)) == []  # exactly gap is not yet an outage
 
 
 def test_ac2_outage_after_gap_with_time_of_last_packet():
@@ -131,23 +131,24 @@ def test_ac5_parse_valid_packet():
     assert parse_adv({0xFFFF: b"\x24\x13\x07\x00"}) == (4900, 7)
 
 
-@pytest.mark.parametrize("data", [None, {}, {0x004C: b"\x24\x13\x07\x00"},
-                                  {0xFFFF: b"\x24\x13"}, {0xFFFF: b""}])
+@pytest.mark.parametrize(
+    "data", [None, {}, {0x004C: b"\x24\x13\x07\x00"}, {0xFFFF: b"\x24\x13"}, {0xFFFF: b""}]
+)
 def test_ac5_parse_foreign_or_short_packets_yield_none(data):
     assert parse_adv(data) is None
 
 
 def test_ac5_parse_ignores_trailing_bytes():
-    assert parse_adv({0xFFFF: b"\x24\x13\x07\x00\xAA\xBB"}) == (4900, 7)
+    assert parse_adv({0xFFFF: b"\x24\x13\x07\x00\xaa\xbb"}) == (4900, 7)
 
 
 # --- Measurement lines: only on change or once per minute ------------------
 def test_measurement_logged_only_on_change_above_step():
     m = Monitor(mv_step=20, mv_every=60)
     assert kinds(m.feed(0, w(0), 4900, 1)) == ["MESSUNG"]
-    assert m.feed(2, w(2), 4910, 2) == []             # +10 mV, below step
-    assert kinds(m.feed(4, w(4), 4930, 3)) == ["MESSUNG"]   # +30 mV vs. last logged
-    assert kinds(m.feed(6, w(6), 4900, 4)) == ["MESSUNG"]   # drop -30 mV
+    assert m.feed(2, w(2), 4910, 2) == []  # +10 mV, below step
+    assert kinds(m.feed(4, w(4), 4930, 3)) == ["MESSUNG"]  # +30 mV vs. last logged
+    assert kinds(m.feed(6, w(6), 4900, 4)) == ["MESSUNG"]  # drop -30 mV
 
 
 def test_measurement_logged_at_least_once_per_minute():

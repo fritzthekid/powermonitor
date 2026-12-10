@@ -1,0 +1,21 @@
+# Deployment targets. Keys are ssh aliases (resolved via ~/.ssh/config or /etc/hosts), never addresses.
+# include: globs of repo files the host needs. units: systemd units in deploy/<host>/ and the files
+# whose change requires a restart of that unit.
+
+[hosts.aletheia]
+base = "/home/eduard/powermonitor"
+include = ["src/powermonitor/__init__.py", "src/powermonitor/adapters/__init__.py"]
+units = []
+
+[hosts.tiwaz]
+base = "/home/eduard/powermonitor"
+include = [
+  "src/powermonitor/__init__.py",
+  "src/powermonitor/ble.py",
+  "src/powermonitor/adapters/__init__.py",
+  "src/powermonitor/adapters/ble_scan.py",
+]
+
+[[hosts.tiwaz.units]]
+name = "powermonitor-ble.service"
+depends = ["src/powermonitor/ble.py", "src/powermonitor/adapters/ble_scan.py", "src/powermonitor/__init__.py"]

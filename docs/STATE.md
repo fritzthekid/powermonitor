@@ -53,7 +53,11 @@ Vendor facts (address, charger 8.4 V 2 A, 5 V/2.5 A output, protections, open qu
 
 ### tiwaz (RPi 4, always on)
 - Built-in Bluetooth (needed `rfkill unblock bluetooth`, then the adapter needed ~10 s to come up).
-- Python venv with `bleak`. Hosts the BLE logger (see below).
+- Python 3.13.5. sudo asks for a password.
+- Old BLE logger (checked 2026-12-10, read-only): code and venv in `~/work/netzwaechter/`, log
+  `~/work/netzwaechter/netzwaechter.log`, run as a **user** unit `~/.config/systemd/user/netzwaechter.service` (disabled,
+  `Linger=no`, so it does not survive a reboot). Last entry: `AUSFALL` at 2026-12-07 18:33:29; the Nano has been silent since then.
+  It is replaced by the system unit `powermonitor-ble.service` (venv `~/powermonitor/venv`, see `docs/DEVELOPMENT.md`).
 
 ### Arduino Nano 33 BLE Sense Rev2 (nRF52840, NINA-B306)
 **Parked** (owner decision 2026-12-10): no Nano work until issue 05 is picked up again.
@@ -68,12 +72,12 @@ Vendor facts (address, charger 8.4 V 2 A, 5 V/2.5 A output, protections, open qu
 
 | Component | Where | Status |
 |---|---|---|
-| BLE outage logger (`powermonitor_ble.py`, pure `Monitor`, `parse_adv`, `format_event`) | `tiwaz/` | works on tiwaz (presumably still deployed under the old name `netzwaechter.py`, as the old unit file suggests), 25 pytest tests green (logic only; the bleak/adapter part is only verified by use), captured one real outage |
-| systemd unit `powermonitor-ble.service` | `tiwaz/` | written, paths are placeholders, not verified to be installed |
+| BLE outage logger (`powermonitor.ble`: pure `Monitor`, `parse_adv`, `format_event`; adapter `powermonitor.adapters.ble_scan`) | `src/powermonitor/` | works on tiwaz (still runs there as the old `netzwaechter.py`, see §3), 25 pytest tests green (logic only; the bleak/adapter part is only verified by use), captured one real outage |
+| systemd unit `powermonitor-ble.service` | `deploy/tiwaz/` | real paths from the deployment chain; `systemd-analyze verify` passes; not installed yet |
 | Nano sketch | `nano/powermonitor/` | works (seen on phone and tiwaz); parked |
 | Vendor `INA219.py` | on aletheia only (target `vendor/waveshare/`) | works on aletheia, behaves as described above |
 | UPS guard / power event logger for aletheia | — | **does not exist yet** (issues 02, 03) |
-| Repo scaffolding, CI, deployment | — | **does not exist yet** (issue 01) |
+| Repo scaffolding, CI, deployment | `Makefile`, `deploy/`, `.github/` | issue 01: done in code and tests, first real deploy is a USER ACTION |
 
 Log line format of the BLE logger (kept stable): `YYYY-MM-DD HH:MM:SS KIND key=value ...`, times inside a line in quotes;
 kinds `START`, `MESSUNG`, `AUSFALL`, `WIEDER_DA`, `NEUSTART` (German names, legacy; may be kept or renamed via an explicit decision).

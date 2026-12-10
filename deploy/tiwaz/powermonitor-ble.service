@@ -1,0 +1,16 @@
+[Unit]
+Description=powermonitor BLE logger (Nano 33 BLE witness)
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+User=eduard
+# Code comes from the deployed release (deploy/hosts.toml: base); Python is the venv with bleak (base/venv, see docs/DEVELOPMENT.md).
+Environment=PYTHONPATH=/home/eduard/powermonitor/current/src
+ExecStart=/home/eduard/powermonitor/venv/bin/python -m powermonitor.adapters.ble_scan --log /var/log/powermonitor/ble.log
+LogsDirectory=powermonitor
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

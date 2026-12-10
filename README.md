@@ -7,11 +7,13 @@ Start with `CLAUDE.md`, then `docs/STATE.md`, `docs/UPS-HAT-REFERENCE.md` and `d
 
 | Path | Content |
 |---|---|
-| `tiwaz/` | BLE outage logger `powermonitor_ble.py`, its 25 tests, systemd unit (runs on tiwaz) |
+| `src/powermonitor/` | logic (`ble.py`) and hardware adapters (`adapters/`) |
+| `tests/` | pytest (`make test`) |
+| `deploy/` | hosts, systemd units, deploy tool (`make deploy`, see `docs/DEVELOPMENT.md`) |
 | `nano/powermonitor/` | Nano 33 BLE sketch (parked, see issue 05) |
 | `docs/` | state, vendor reference, issues |
 
 The project was called "netzwaechter" until 2026-12-10.
 `vendor/waveshare/INA219.py`, the unmodified vendor script, still has to be copied in from aletheia (issue 01).
 
-Run the tests: `cd tiwaz && python3 -m pytest -q`
+Run the tests: `make test`. Lint: `make lint`.
