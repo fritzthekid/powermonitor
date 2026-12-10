@@ -1,0 +1,10 @@
+[Unit]
+Description=Sauber herunterfahren bei wiederholter Unterspannung
+
+[Service]
+ExecStart=/usr/local/bin/undervolt-guard.sh
+Restart=always
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

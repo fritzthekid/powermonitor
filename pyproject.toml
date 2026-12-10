@@ -1,0 +1,15 @@
+[project]
+name = "powermonitor"
+version = "0.1.0"
+description = "Mains outage logging for a Raspberry Pi with a Waveshare UPS HAT"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "tiwaz"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = ["vendor"]

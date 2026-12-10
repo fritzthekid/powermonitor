@@ -1,0 +1,78 @@
+# UPS HAT measurements (issue 02)
+
+Vendor and schematic facts: `docs/UPS-HAT-REFERENCE.md`. This file holds **only measured data** and its interpretation.
+Every number here names its source file.
+
+## Open question: the −0.020 A reading
+
+After the charger was pulled, the HAT repeatedly reported **−0.020 A** at 7.43 / 7.34 V (`docs/STATE.md` §5).
+We expected about **−0.2 A**: the Pi 1 B+ with its Wi-Fi stick draws ≈ 0.25 A at 5 V, which is ≈ 0.2 A at 7.4 V on the battery side.
+
+The schematic (read 2026-12-10) puts the 0.1 Ω shunt R1 between the battery and the node that feeds both the
+charger jack and the 5 V converter. So the INA219 should see the **full** battery current on battery. The schematic
+therefore rules out "the INA219 measures something other than the battery current", **if our board matches the
+schematic**. Remaining hypotheses:
+
+1. A transient right after the switch-over, and the readings were taken too early. (The pull test with `settle_s` answers this.)
+2. Our board revision differs from the schematic (shunt value or position).
+3. The Pi was partly powered from somewhere else at the time, e.g. back-fed through a USB port.
+4. The current register is wrong while the shunt register is right (calibration lost). The probe logs `raw_shunt`
+   and `raw_cal`, so this is visible: current_mA must be 10 × shunt_mV.
+
+**Status:** open, waiting for the pull test and discharge run (USER ACTION below).
+
+## Data received so far
+
+### Float current, charger on, battery full (2026-12-10, 14:24–15:57)
+
+Source: owner's logger `~/work/usp-hat/UPS_HAT/UPS_HAT/ups_hat_log.py` on aletheia (vendor `INA219.py`, 1 Hz),
+files `.ina.log` and `ina.log` (4913 lines, times without date). Pi running, charger on the whole time.
+
+| Time | Bus V | Shunt mV | Current mA |
+|---|---|---|---|
+| 14:24:28 | 8.404 | 4.06 | 40.6 |
+| 14:34:54 | 8.388 | 2.13 | 21.3 |
+| 15:56:22 | 8.420 | 0.96 | 9.6 |
+
+- Across all 4913 samples the current stayed between +7.9 and +22.2 mA (median 13.0 mA), and bus voltage between
+  8.388 and 8.420 V. There was no discharge sample.
+- In every sample current_mA = 10 × shunt_mV, which is consistent with a 0.1 Ω shunt and intact calibration.
+- This fits the schematic: with the charger on, the Pi is fed from the charger and the shunt sees only the battery's
+  float/top-off current, which decays as the cells fill.
+- Consequence for issue 03: with the charger on, the current is small and **positive**. Values close to 0 mA are
+  normal on mains. The "on battery" condition has to rely on a clearly negative current (and/or voltage), never on
+  "≤ 0".
+
+## How to run the measurements (USER ACTION)
+
+Copy the code to aletheia (no installation needed; needs `python3-smbus`, already installed):
+
+    rsync -a src bin aletheia:powermonitor/
+
+Stop the old logger first, so that two programs don't rewrite the INA219 registers at the same time:
+
+    ssh aletheia 'pkill -f ups_hat_log.py'
+
+**Pull test** (USB meter in the 5 V line; note the meter readings with clock time):
+
+    ssh -t aletheia 'powermonitor/bin/ups-probe --out ~/pull-test.csv'    # -t: Ctrl-C reaches the probe
+    # A: charger on 1 min -> pull the adapter from the wall socket (barrel plug stays in), 60 s -> back in, 60 s
+    # B: then pull the barrel plug from the HAT, 60 s -> back in, 60 s -> Ctrl-C
+
+A and B differ electrically: in A the unpowered adapter stays on `EB+`. Note the clock time of each step.
+
+**Discharge run** (charge fully, serial console attached, then pull the charger and let it run):
+
+    ssh aletheia 'nohup powermonitor/bin/ups-probe --out ~/discharge.csv >/dev/null 2>&1 &'
+
+The run continues until the HAT cuts off (the expectation from the datasheet is ≈ 5.6 V, see the reference doc).
+Up to the last 10 s of data can be lost at the cut-off (fsync interval). To stop at a voltage of your choice instead,
+add `--until-low 6.2`. The probe then only stops logging; it never shuts anything down.
+
+Analyse (here or on aletheia):
+
+    scp aletheia:pull-test.csv aletheia:discharge.csv .
+    bin/ups-analyze pull-test.csv
+    bin/ups-analyze discharge.csv --below 6.2
+
+Send both files and the meter notes. The results go into this file.

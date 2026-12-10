@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs powermonitor.probe from this checkout/copy; no installation needed.
+here=$(dirname "$(readlink -f "$0")")
+PYTHONPATH="$here/../src${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m powermonitor.probe "$@"

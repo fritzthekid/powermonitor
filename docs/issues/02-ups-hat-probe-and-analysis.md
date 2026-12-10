@@ -37,6 +37,22 @@ full discharge, using exact timestamped raw data. Resolve the unexplained −0.0
    normal Pi setup. Keep the serial console attached.
 4. Send both CSVs and the meter notes.
 
+## Status (2026-12-10)
+
+Done in code (GitHub #2), tests named `test_acN_*`:
+- AC1: `src/powermonitor/probe.py` and `bin/ups-probe`. The line format adds raw register columns at the end,
+  as required by the decision "raw register values are logged" (`tests/test_probe.py`).
+- AC2 and AC3: `src/powermonitor/ina219.py` and `src/powermonitor/fakebus.py` (`tests/test_ina219.py`).
+- AC4 a–e: `src/powermonitor/analyze.py` and `bin/ups-analyze` (`tests/test_analyze.py`). Sign changes use a
+  5 mA deadband (configurable), so noise around 0 mA is not counted as a transition.
+- AC5: `--until-low V` stops logging after 3 low samples and never shuts down (tested). It is documented in
+  `docs/HAT-MEASUREMENTS.md`.
+- AC6: `docs/HAT-MEASUREMENTS.md` holds the open question plus the float data the owner has already logged.
+
+Also found, beyond the issue: the schematic shows the shunt carries the battery current, and the HY2120-OB
+cut-off is 2.80 V/cell (`docs/UPS-HAT-REFERENCE.md`).
+Not run on aletheia yet: the probe against the real INA219 (USER ACTION, procedure in `docs/HAT-MEASUREMENTS.md`).
+
 ## Decisions
 
 - Raw register values are logged so that calibration or shunt problems are visible; no calibration changes are made

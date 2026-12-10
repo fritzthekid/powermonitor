@@ -14,4 +14,7 @@ Start with `CLAUDE.md`, then `docs/STATE.md`, `docs/UPS-HAT-REFERENCE.md` and `d
 The project was called "netzwaechter" until 2026-12-10.
 `vendor/waveshare/INA219.py`, the unmodified vendor script, still has to be copied in from aletheia (issue 01).
 
-Run the tests: `cd tiwaz && python3 -m pytest -q`
+Run the tests: `python3 -m pytest -q` (needs pytest).
+
+aletheia / UPS HAT tools (issue 02): `src/powermonitor/` (INA219 reader, probe, analysis), `bin/ups-probe`,
+`bin/ups-analyze`; measurements in `docs/HAT-MEASUREMENTS.md`.

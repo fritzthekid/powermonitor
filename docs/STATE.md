@@ -41,14 +41,17 @@ The BLE chain (Nano -> tiwaz) was built first, as a powerbank-based experiment. 
 
 ### UPS HAT (Waveshare, 2×18650 in series, 6–8.4 V)
 Vendor facts (address, charger 8.4 V 2 A, 5 V/2.5 A output, protections, open questions): see `docs/UPS-HAT-REFERENCE.md`.
-- INA219 at **0x42** on I²C bus 1. Vendor script `INA219.py` (runs on aletheia; **not yet in the repo**, will go to `vendor/waveshare/`, issue 01; calibration
+- **Schematic (read 2026-12-10):** the 0.1 Ω shunt R1 sits between the battery and the node feeding both the charger jack
+  and the 5 V buck converter (APW7313). So the INA219 measures **battery current**, and on mains the Pi's load does not
+  pass through the shunt. There is no charger IC: the 8.4 V adapter is the CC/CV charger. Protection **HY2120-OB**:
+  over-discharge at **2.80 V/cell (≈ 5.6 V pack)**, release 3.00 V/cell. Details: `docs/UPS-HAT-REFERENCE.md`.
+- INA219 at **0x42** on I²C bus 1. Vendor script `INA219.py` (from `UPS_HAT.7z`, copy in `vendor/waveshare/`; calibration
   `32V_2A`: shunt assumed **0.1 Ω**, current LSB 0.1 mA, power LSB 2 mW).
 - Vendor script "Percent" is only `(bus_V − 6) / 2.4`, clamped to 0..100. **Not a state of charge.**
   It jumps ~15 % when the charger is plugged in (voltage rises with charge current).
 - Vendor bug: negative values use `value -= 65535` instead of `65536` (0.1 mA error, harmless).
 - Observed sign convention: **positive current = charging, negative = discharging**. The vendor wiki states the same.
-- Which exact HAT variant (and its real shunt value / cell cut-off voltage) is **not verified**. The wiki gives no
-  cut-off voltage. The HY2120 datasheet and the schematic are the next sources (see reference doc).
+- Not verified that our board matches the schematic revision (shunt value/position, protection IC variant).
 - Per owner: aletheia has always been powered only through the HAT (no second supply on its micro-USB).
 
 ### tiwaz (RPi 4, always on)
@@ -71,8 +74,9 @@ Vendor facts (address, charger 8.4 V 2 A, 5 V/2.5 A output, protections, open qu
 | BLE outage logger (`powermonitor_ble.py`, pure `Monitor`, `parse_adv`, `format_event`) | `tiwaz/` | works on tiwaz (presumably still deployed under the old name `netzwaechter.py`, as the old unit file suggests), 25 pytest tests green (logic only; the bleak/adapter part is only verified by use), captured one real outage |
 | systemd unit `powermonitor-ble.service` | `tiwaz/` | written, paths are placeholders, not verified to be installed |
 | Nano sketch | `nano/powermonitor/` | works (seen on phone and tiwaz); parked |
-| Vendor `INA219.py` | on aletheia only (target `vendor/waveshare/`) | works on aletheia, behaves as described above |
-| UPS guard / power event logger for aletheia | — | **does not exist yet** (issues 02, 03) |
+| Vendor `INA219.py` | `vendor/waveshare/` (unmodified, from `UPS_HAT.7z`) | works on aletheia, behaves as described above |
+| INA219 reader, `ups-probe`, `ups-analyze` (issue 02) | `src/powermonitor/`, `bin/` | tests green on a dev machine; **not yet run on aletheia** |
+| UPS guard / power event logger for aletheia | — | **does not exist yet** (issue 03) |
 | Repo scaffolding, CI, deployment | — | **does not exist yet** (issue 01) |
 
 Log line format of the BLE logger (kept stable): `YYYY-MM-DD HH:MM:SS KIND key=value ...`, times inside a line in quotes;
@@ -94,11 +98,16 @@ Pi 1 B+ with Wi-Fi stick: about 0.25 A at 5 V (≈1.25 W) on a USB meter. At ~7.
 battery side including converter losses, so **≈ −0.2 A is the expected discharge current**.
 When the charger was pulled the Pi did **not** reboot (switchover appears seamless; duration not measured).
 
+Float current with charger on and battery full (owner's log, 2026-12-10 14:24–15:57, 4913 samples): +40.6 mA decaying
+to +9.6 mA, bus 8.388–8.420 V. current = 10 × shunt mV throughout. Details: `docs/HAT-MEASUREMENTS.md`.
+
 ### Open anomaly (blocks threshold design)
 After removing the charger the HAT repeatedly reported −0.020 A instead of ≈ −0.2 A. Not explained. Hypotheses:
 a transient right after the switch, a state of the HAT's charge/power-path circuit, or a calibration/shunt mismatch.
 The owner will repeat the pull test with a USB meter in the line while logging raw registers at 1 Hz (issue 02).
-Until then, **do not hard-code a "mains lost" current threshold**.
+Until then, **do not hard-code a "mains lost" current threshold**. The schematic says the shunt carries the full battery
+current, so it does **not** explain the anomaly (hypotheses in `docs/HAT-MEASUREMENTS.md`).
+The probe and analysis tools for this (issue 02) exist: `bin/ups-probe`, `bin/ups-analyze`.
 
 ## 6. Lessons from the powerbank phase (why the HAT)
 
@@ -115,5 +124,6 @@ Until then, **do not hard-code a "mains lost" current threshold**.
   fsync per event is fine, heartbeat/sampling logs must not be written every second.
 - No RTC: timestamps right after a boot without NTP are wrong. Mark lines with `time_synced=yes/no`;
   an RTC (e.g. DS3231 on the same I²C bus) is a possible follow-up, not part of the current scope.
-- Shutdown threshold must be **above** the HAT's own cell cut-off (unknown), with margin for a clean shutdown (~30–60 s).
+- Shutdown threshold must be **above** the HAT's own cell cut-off (datasheet: 2.80 V/cell, ≈ 5.6 V pack; not yet measured),
+  with margin for a clean shutdown (~30–60 s).
 - A single I²C read error or glitch must never trigger a shutdown.
