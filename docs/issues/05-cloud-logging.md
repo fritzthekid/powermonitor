@@ -47,4 +47,7 @@ See `docs/DEVELOPMENT.md` ("USER ACTION 4: cloud logging"): create the app passw
 ## Status (2026-12-10)
 
 Done in code: `tests/test_cloud_log.py` (`test_ac1_*`, `test_ac2_*`). Smoke run of the service on itaka with a fake bus:
-READING, STATUS on SIGUSR1, STOP, alive file. Not verified: an upload to the real Nextcloud (needs the app password).
+READING, STATUS on SIGUSR1, STOP, alive file.
+
+On aletheia since 2026-12-10 19:18:47: `START ... cloud=on`; `voltage-log/2026-12-10.log` is on Nextcloud (HTTP 200).
+Not yet seen: an outage with the network down and the catch-up upload afterwards.
