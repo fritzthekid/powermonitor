@@ -72,6 +72,33 @@ If confirmed: all currents (and power) are 10× the reported values, and the INA
 a `shunt_ohm` setting applied in software; the register setup stays as the vendor's. The guard thresholds
 are in reported units, so they keep working; they would be converted when the fix lands.
 
+### Voltage steps at four charger transitions: the readings are 10× too small (2026-12-10)
+
+Source: owner's 1 Hz logger `ina.log` on aletheia (vendor `INA219.py`), 14:34–19:09, 16379 lines. Medians of the 5 s
+before and after each switch:
+
+| Transition | ΔV | ΔI as read | R = ΔV/ΔI as read | R if the current is ×10 |
+|---|---|---|---|---|
+| unplug 17:49:35 | −44 mV | −26.3 mA | 1.67 Ω | 0.17 Ω |
+| replug 17:50:27 | +48 mV | +32.8 mA | 1.46 Ω | 0.15 Ω |
+| unplug 18:19:39 | −48 mV | −26.9 mA | 1.78 Ω | 0.18 Ω |
+| replug 19:04:02 | +96 mV | +57.0 mA | 1.68 Ω | 0.17 Ω |
+
+The step is the battery's internal resistance × the real change of battery current, independent of what else feeds the Pi.
+Two fresh NCR18650GA in series, plus holder contacts and protection MOSFETs, are expected at ≈ 0.1–0.2 Ω. Only the ×10
+column fits; 1.7 Ω would mean badly degraded cells. Consistent with it:
+- On battery: −18.7 mA median as read (18:19:39–19:04:01, 2651 samples, range −22.2..−18.2), ×10 = 187 mA × 8.4 V ≈ 1.55 W,
+  which is the Pi (≈ 1.25 W) plus converter loss. So the Pi does run from the HAT.
+- 44 min outage: ×10 = 138 mAh ≈ 4 % of 3300 mAh, and 8.412 → 8.216 V (4.21 → 4.11 V/cell) fits that.
+- Expected runtime to the HAT cut-off: ≈ 3300 mAh / 187 mA ≈ 16–17 h (as read it would be ≈ 170 h). The discharge
+  run decides it beyond doubt.
+
+**Conclusion (strong, not final):** the current and power registers read 10× too low. The likely cause is a 0.01 Ω
+shunt (schematic: 0.1 Ω). The guard is unaffected because its thresholds are in the same units (−10 mA as read = −100 mA real).
+
+Also seen: during charging the reading jitters by ≈ ±0.7 mA as read, so `reading_ma_step = 0.5` gives a READING every
+few seconds (12 lines in the first 2 min after the 19:08 restart).
+
 ### Alternative: the Pi is not (only) powered by the HAT
 
 Photos of the setup (2026-12-10 18:01, owner, kept outside the repo) show:
@@ -84,7 +111,8 @@ Photos of the setup (2026-12-10 18:01, owner, kept outside the repo) show:
 If the red cable powers the Pi from a separate supply, the battery only feeds the gadget and the HAT itself:
 18.4 mA × 8.39 V ≈ 0.15 W ≈ 26 mA at 5 V, which is typical for an idle USB gadget. That would explain the
 −18 mA without any shunt error, and also why the Pi never rebooted when the charger was pulled.
-**Open: where does the red cable go?** That decides between this hypothesis and the factor-10 one.
+Superseded by the voltage-step analysis above: the factor 10 is the better explanation, and the power balance
+says the Pi runs from the HAT.
 
 ## How to run the measurements (USER ACTION)
 
