@@ -29,10 +29,14 @@ def read_password(env: dict, path: Path) -> str | None:
         text = Path(path).read_text()
     except OSError:
         return None
-    for line in text.splitlines():
-        key, _, value = line.strip().partition("=")
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+    for line in lines:
+        key, _, value = line.partition("=")
         if key.strip() == "APP_PASSWORD" and value.strip():
             return value.strip().strip("'\"")
+    # also accepted: what Nextcloud shows for a new app password, login name and password on two lines
+    if lines and "=" not in lines[-1]:
+        return lines[-1]
     return None
 
 

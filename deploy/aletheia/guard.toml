@@ -20,7 +20,7 @@ dry_run = true          # log LOW_BATTERY_SHUTDOWN but do not power off. Set fal
 
 # --- issue #5: small log, cloud upload -------------------------------------------------------------
 reading_v_step = 0.1    # READING line only when bus_v moved >= 0.1 V since the last logged value
-reading_ma_step = 5.0   # ... or current moved >= 5 mA (= the issue's 0.5 mA as read before the shunt correction)
+reading_ma_step = 20.0  # ... or current moved >= 20 mA (charging current jitters by about +-7 mA real)
 
 cloud_url = "https://cloud.orthos.selfhost.eu"   # Nextcloud; day files go to <cloud_dir>/YYYY-MM-DD.log
 cloud_user = "aletheia"

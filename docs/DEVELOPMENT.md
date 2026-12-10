@@ -99,6 +99,7 @@ ssh -t aletheia 'echo "eduard ALL=(root) NOPASSWD: /usr/bin/systemctl restart un
    ssh -t aletheia 'echo "eduard ALL=(root) NOPASSWD: /usr/bin/systemctl kill -s USR1 undervolt-guard.service" |
      sudo tee -a /etc/sudoers.d/powermonitor-guard >/dev/null && sudo visudo -cf /etc/sudoers.d/powermonitor-guard'
    ```
+   The file may also hold two lines, login name then app password, as Nextcloud shows them.
 5. Check: `make status` shows `START ... cloud=on`; in Nextcloud, `voltage-log/` has today's file.
 
 The guard, `ups-probe` and the old `ups_hat_log.py` may run at the same time. They all write the same calibration

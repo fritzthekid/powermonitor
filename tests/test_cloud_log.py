@@ -200,8 +200,8 @@ def test_ac2_repo_config_targets_the_owners_cloud():
         "aletheia",
         "voltage-log",
     )
-    # issue: ±0.5 mA as read = ±5 mA real after the shunt correction (shunt_ohm 0.01)
-    assert (cfg.reading_v_step, cfg.reading_ma_step, cfg.shunt_ohm) == (0.1, 5.0, 0.01)
+    # issue: ±0.5 mA as read; real mA after the shunt correction, raised to 20 mA (charging jitter ±7 mA)
+    assert (cfg.reading_v_step, cfg.reading_ma_step, cfg.shunt_ohm) == (0.1, 20.0, 0.01)
 
 
 def test_ac2_password_from_env_wins_then_file(tmp_path):
@@ -210,6 +210,14 @@ def test_ac2_password_from_env_wins_then_file(tmp_path):
     assert read_password({"APP_PASSWORD": "env"}, f) == "env"
     assert read_password({}, f) == "abc-def"
     assert read_password({}, tmp_path / "missing") is None
+
+
+def test_ac2_password_file_as_nextcloud_shows_it_login_then_password(tmp_path):
+    f = tmp_path / "cloud.env"
+    f.write_text("aletheia\nAbCde-12345-fGhIj-67890-kLmNo\n")
+    assert read_password({}, f) == "AbCde-12345-fGhIj-67890-kLmNo"
+    f.write_text("# nothing yet\nOTHER=1\n")
+    assert read_password({}, f) is None
 
 
 def test_ac2_no_password_in_the_repo():
