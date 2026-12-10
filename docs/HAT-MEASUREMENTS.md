@@ -72,6 +72,20 @@ If confirmed: all currents (and power) are 10× the reported values, and the INA
 a `shunt_ohm` setting applied in software; the register setup stays as the vendor's. The guard thresholds
 are in reported units, so they keep working; they would be converted when the fix lands.
 
+### Alternative: the Pi is not (only) powered by the HAT
+
+Photos of the setup (2026-12-10 18:01, owner, kept outside the repo) show:
+- A USB gadget (transparent blue stick) in the HAT's "5V OUT" port. Per the schematic that port only supplies
+  power (data lines not connected), so the gadget only draws current.
+- A red cable leaving the setup next to it; where it goes is not visible.
+- The serial console cable on pins 6/8/10 (GND/TXD/RXD), with its red 5 V wire unconnected (no back-feed).
+- Cells: 2× Panasonic NCR18650GA 3300 mAh (not the 2600 mAh the vendor script assumes).
+
+If the red cable powers the Pi from a separate supply, the battery only feeds the gadget and the HAT itself:
+18.4 mA × 8.39 V ≈ 0.15 W ≈ 26 mA at 5 V, which is typical for an idle USB gadget. That would explain the
+−18 mA without any shunt error, and also why the Pi never rebooted when the charger was pulled.
+**Open: where does the red cable go?** That decides between this hypothesis and the factor-10 one.
+
 ## How to run the measurements (USER ACTION)
 
 Copy the code to aletheia (no installation needed; needs `python3-smbus`, already installed):

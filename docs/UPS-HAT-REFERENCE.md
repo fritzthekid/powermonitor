@@ -55,7 +55,7 @@ This is the floor for `shutdown_v` (issue 03). The discharge run (issue 02) stil
 |---|---|
 | Monitor chip | INA219 (datasheet <https://files.waveshare.com/upload/1/10/Ina219.pdf>, demo `INA219.py`) |
 | I²C address | `0x42` (FAQ, found with `sudo i2cdetect -y 1`) |
-| Cells | "3.7V 18650 Li battery", 2 cells, "5200mAh in total for 2 batteries" (default program assumes 2× 2600 mAh) |
+| Cells | "3.7V 18650 Li battery", 2 cells, "5200mAh in total for 2 batteries" (default program assumes 2× 2600 mAh). **Ours (photo): 2× Panasonic NCR18650GA 3300 mAh** |
 | Cell handling | Do not mix old and new cells or cells of different brands |
 | Charger | "8.4V 2A". Use the supplied charger only, because "the module may be destroyed by other unsuitable power adapters/chargers" |
 | Charge time | "About 3 hours" (full charge, no load stated) |
