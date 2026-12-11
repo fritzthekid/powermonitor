@@ -50,4 +50,5 @@ Done in code: `tests/test_cloud_log.py` (`test_ac1_*`, `test_ac2_*`). Smoke run 
 READING, STATUS on SIGUSR1, STOP, alive file.
 
 On aletheia since 2026-12-10 19:18:47: `START ... cloud=on`; `voltage-log/2026-12-10.log` is on Nextcloud (HTTP 200).
-Not yet seen: an outage with the network down and the catch-up upload afterwards.
+Network down and catch-up seen on 2026-12-11: Wi-Fi lost at 08:00, `cloud upload failing` at 08:01:54, lines kept
+locally, `cloud upload works again` at 09:10:53 after Ethernet was plugged in (details in issue 04).
