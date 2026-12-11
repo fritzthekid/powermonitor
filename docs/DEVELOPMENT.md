@@ -73,7 +73,7 @@ ssh -t aletheia 'echo "eduard ALL=(root) NOPASSWD: /usr/bin/systemctl restart un
   sudo visudo -cf /etc/sudoers.d/powermonitor-guard'
 ```
 
-## USER ACTION 3: dry-run day, then real shutdown
+## USER ACTION 3: dry-run day, then real shutdown (done 2026-12-11: `dry_run = false`)
 
 1. Leave the guard in dry-run for a day. Pull the charger once (60 s) and compare
    `ssh aletheia tail -20 /var/log/powermonitor/guard.log` with what you did and when.

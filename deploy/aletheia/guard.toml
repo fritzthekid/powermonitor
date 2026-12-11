@@ -13,10 +13,12 @@ shunt_ohm = 0.01        # the HAT reads 10x too low with the vendor's 0.1 ohm (v
 battery_below_ma = -100.0  # PROVISIONAL: on battery when current < -100 mA (seen: -182..-222 mA)
 mains_above_ma = -20.0     # PROVISIONAL: on mains when current > -20 mA (float on mains: +54..+390 mA)
 
-shutdown_v = 6.6        # PROVISIONAL: HAT cuts off at ~5.6 V (HY2120-OB, 2.80 V/cell); replace with the discharge run
+shutdown_v = 6.6        # MEASURED 2026-12-11: reached after 14.9 h on battery, > 64 min reserve left (5.996 V at 11:36);
+                        # below ~6.75 V the voltage falls fast. HAT cut-off ~5.6 V (HY2120-OB, 2.80 V/cell)
 heartbeat_s = 60.0      # HEARTBEAT line every 60 s (unclean-boot detection); 0 = off
 
-dry_run = true          # log LOW_BATTERY_SHUTDOWN but do not power off. Set false only after a dry-run day (USER ACTION)
+dry_run = false         # armed 2026-12-11 (owner) after the dry-run discharge run: LOW_BATTERY_SHUTDOWN -> systemctl poweroff.
+                        # Caveat: if mains returns before the pack is empty, the halted Pi stays off until replugged.
 
 # --- issue #5: small log, cloud upload -------------------------------------------------------------
 reading_v_step = 0.1    # READING line only when bus_v moved >= 0.1 V since the last logged value
@@ -25,6 +27,6 @@ reading_ma_step = 20.0  # ... or current moved >= 20 mA (charging current jitter
 cloud_url = "https://cloud.orthos.selfhost.eu"   # Nextcloud; day files go to <cloud_dir>/YYYY-MM-DD.log
 cloud_user = "aletheia"
 cloud_dir = "voltage-log"
-cloud_password_file = "/etc/powermonitor/cloud.env"   # root-only, one line APP_PASSWORD=... (USER ACTION)
+cloud_password_file = "/etc/powermonitor/cloud.env"   # root, 600: APP_PASSWORD=... or two lines login / app password
 upload_interval_s = 300.0   # at least every 5 min, and right after every event
 keep_days = 7               # local day files are only a buffer: deleted 7 days after a complete upload

@@ -29,7 +29,7 @@ GitHub: #5 (owner). Builds on the guard of issue 03.
   `LOW_BATTERY_SHUTDOWN` are written there too, so unclean-end detection (issue 03 AC8) works without heartbeats in the log.
 - **The first sample of an outage gives a `READING`** (it is a real change); `POWER_LOSS` follows after N samples.
 - **Password:** `APP_PASSWORD` from the environment, else from `/etc/powermonitor/cloud.env` (root, mode 600, line
-  `APP_PASSWORD=...`). The guard reads the file itself, so the installed unit does not need to change.
+  `APP_PASSWORD=...`, or two lines: login name, app password). The guard reads the file itself, so the installed unit does not need to change.
   Without a password the upload is off, the guard logs locally and says so in the journal and in `START ... cloud=off`.
 - The thresholds (`reading_v_step`, `reading_ma_step`) and the cloud settings are in `deploy/aletheia/guard.toml`.
 - `--log FILE` (used by the installed wrapper of issue 03) still works and means "the directory of FILE".

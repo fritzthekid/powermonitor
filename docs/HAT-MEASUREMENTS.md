@@ -99,6 +99,31 @@ shunt (schematic: 0.1 Ω). The guard is unaffected because its thresholds are in
 Also seen: during charging the reading jitters by ≈ ±0.7 mA as read, so `reading_ma_step = 0.5` gives a READING every
 few seconds (12 lines in the first 2 min after the 19:08 restart).
 
+### Discharge run, guard in dry-run (2026-12-10 19:38 – 2026-12-11 ~11:40)
+
+Source: guard day files from Nextcloud (`voltage-log/2026-12-10.log`, `2026-12-11.log`; READING step 0.1 V / 20 mA,
+currents ×10 corrected, `shunt_ohm = 0.01`). Owner rebooted once at 20:11 (no effect on the run).
+
+| Time | Bus V | Current |
+|---|---|---|
+| 12-10 19:38:38 POWER_LOSS | 8.36 | −184 mA |
+| 12-11 00:00 | 7.87 | −219 mA |
+| 04:47 | 7.35 | −216 mA |
+| 08:31 | 6.99 | −250 mA |
+| 10:05 | 6.75 | −252 mA |
+| 10:32:18 LOW_BATTERY_SHUTDOWN (dry run) | 6.596 | |
+| 10:46 | 6.50 | −261 mA |
+| 11:36:00 last line | 5.996 | −281 mA |
+
+- On battery ≥ 16.0 h, ≈ 3460 mAh (±5 %, integrated from the logged lines), 217 mA mean, ≈ 25 Wh. That is the rated
+  3300 mAh of the NCR18650GA: **the factor 10 is confirmed** (uncorrected it would be 346 mAh). Cells are healthy.
+- Current rises as the voltage falls (constant power of the Pi through the buck converter).
+- Below ≈ 6.75 V the voltage drops fast (6.75 → 6.0 V in 90 min). `shutdown_v = 6.6` was reached after 14.9 h with
+  more than 64 min (≥ 290 mAh) left: kept as the measured value.
+- The final cut-off (≈ 5.6 V) is not in the log: logging stopped after 11:36, the Pi lost power uncleanly. On the next
+  boot the guard logged `UNCLEAN_BOOT` (with `time_synced=no`: no RTC, the clock was wrong until NTP). No filesystem
+  errors in the boot log.
+
 ### Alternative: the Pi is not (only) powered by the HAT
 
 Photos of the setup (2026-12-10 18:01, owner, kept outside the repo) show:

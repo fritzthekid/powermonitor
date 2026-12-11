@@ -443,9 +443,10 @@ def test_ac8_service_writes_unclean_boot_then_start(tmp_path, monkeypatch):
 
 
 # --- AC9: config ------------------------------------------------------------------------------------
-def test_ac9_repo_config_is_valid_and_dry_run():
+def test_ac9_repo_config_is_valid_and_armed_after_the_dry_run():
+    """Owner decision 2026-12-11: dry run done (discharge run, docs/HAT-MEASUREMENTS.md), shutdown armed."""
     cfg = load_config((REPO / "deploy/aletheia/guard.toml").read_text())
-    assert cfg.dry_run is True
+    assert cfg.dry_run is False
     assert cfg.shutdown_v == 6.6 and cfg.loss_samples == 3
 
 
