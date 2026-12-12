@@ -1,0 +1,56 @@
+# 06 — Wi-Fi that recovers by itself, and upload errors that are visible
+
+Draft 2026-12-12, to be worked on next. Builds on issue 04 (Wi-Fi recovery, partly superseded) and issue #5 (cloud log).
+
+## Goal
+
+- aletheia's Wi-Fi comes back by itself after the access point was not seen for a while, also on battery.
+- A cloud upload that keeps failing is visible (cause and duration), not only its first error.
+
+## Findings (test with `dry_run = false`, 2026-12-11)
+
+Charger of the UPS HAT pulled at 17:40:36 (only the HAT; the access point stays powered, Ethernet was plugged in).
+`POWER_LOSS` 17:40:40 → `LOW_BATTERY_SHUTDOWN bus_v=6.596 dry_run=no` 20:27:54 (2 h 47 min on battery) → `STOP`
+20:27:56 → `System Power Off` 20:28:02, clean. Next boot 20:28:15; at 20:28:57 the pack was charging at 1.93 A.
+
+**Item 1: Wi-Fi does not recover after `no-secrets`.**
+- 17:45:00 `wlan0: activated -> failed (ssid-not-found)`, 17:45:13 reconnect `need-auth -> failed (no-secrets)`.
+  Then no further attempt for 2 h 43 min, until the shutdown. After the reboot Wi-Fi came up at once (20:29:26).
+- `connection.autoconnect-retries = 0` (set by the owner on 2026-12-11) did **not** help: after `no-secrets`
+  NetworkManager blocks the profile; the retry counter does not apply.
+- All three drops so far were **on battery** (2026-12-11 01:55 and 07:59, details in issue 04; 17:45, 4.5 min after the
+  charger was pulled); none in 6 h on mains afterwards. The access point is always powered. Unclear whether the stick
+  (Edimax EW-7811Un) suffers on battery power or it is coincidence.
+
+**Item 2: upload errors are hidden after the first one.**
+- 17:29:15 `cloud upload failing ... PUT 2026-12-11.log: HTTP 423` (Locked). Nextcloud locks a file while it is open
+  in the web interface or a client. Next and only success: `cloud upload works again` 2026-12-12 02:14:57.
+- The guard logs only the first error of a failure streak, so the 9 h in between (network was up via Ethernet) cannot
+  be told apart: still locked, or something else. Nothing was lost; the lines stayed local and caught up.
+
+## Acceptance criteria (draft)
+
+1. A Wi-Fi watchdog (separate systemd unit, pure decision logic tested with injected time and states) runs
+   `nmcli connection up <profile>` when the configured Wi-Fi profile has not been activated for F consecutive checks;
+   at most once per cool-down; never touches `eth0`, the firewall or other connections; never reboots. Driver reload
+   (issue 04) only as a later fallback if the reconnect does not help. Each attempt and its result is logged.
+2. The guard writes every **change** of upload error (kind and detail, e.g. HTTP 423 → DNS error) to the journal,
+   plus a reminder while it persists (e.g. hourly), and `STATUS` shows the upload state (`upload=ok` or
+   `upload=failing since=... last_error=...`).
+3. HTTP 423 is reported as "locked by Nextcloud (file open in the web UI or a client?)".
+
+## Decisions (to make)
+
+- Profile name(s) are configuration: the production site has a different access point.
+- Whether to also record Wi-Fi state (connected or not) in the guard log, to confirm or refute "drops on battery".
+- Whether anything can avoid the 423 (e.g. a different file per upload); first see how often it happens.
+
+## Non-goals
+
+- Changing the access point, NetworkManager replacement, roaming tuning.
+
+## Open question
+
+- The Pi was up again 13 s after the power-off and charging at 1.93 A at 20:28:57, although the owner says the charger
+  was unplugged hours before. Find out what powered it back up (charger plugged in? HAT behaviour?). It matters for the
+  "halted Pi stays off when mains returns" caveat of `dry_run = false`.

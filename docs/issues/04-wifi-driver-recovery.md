@@ -1,5 +1,7 @@
 # 04 — (optional, low priority) Wi-Fi recovery on aletheia
 
+**Superseded in part by issue 06** (2026-12-12): NetworkManager reconnect first, driver reload only as fallback.
+
 Wi-Fi is convenient, not required: the logs can be read over cable or serial. Do this only after 01–03.
 
 ## Goal
