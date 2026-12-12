@@ -15,6 +15,10 @@ Current focus: **aletheia + UPS HAT** (issues 02, 03). Parked: issue 01 (scaffol
 - **Separate logic from hardware.** Decision logic is pure functions/classes (time and I/O injected),
   tested with `pytest` on a normal machine. Hardware access (I²C, BLE, systemd, shutdown) lives in thin adapters.
 - Issues are written with the sections **Goal / Acceptance criteria / Decisions / Non-goals**.
+- **GitHub issues are the tracker, `docs/issues/` holds the details.** Every new piece of work gets a GitHub issue
+  (number, short description, open/closed). Its spec, findings and status go to `docs/issues/NN-<slug>.md` with the
+  same number NN; the doc names `GitHub: #NN`, the issue links the doc. Commits say `Refs #NN`, close with `Closes #NN`.
+  Older docs without a GitHub issue (01, 02, 04, parked BLE) get one when they are picked up again.
 - Steps that need the physical hardware are marked **USER ACTION**. Do not pretend to have run them.
   Say clearly what was verified (tests, dry runs) and what was not (on-device behaviour).
 - **Never run `poweroff`, `reboot`, firewall or network changes on a live host without asking.**
