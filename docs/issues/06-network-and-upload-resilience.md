@@ -22,11 +22,30 @@ Charger of the UPS HAT pulled at 17:40:36 (only the HAT; the access point stays 
   charger was pulled); none in 6 h on mains afterwards. The access point is always powered. Unclear whether the stick
   (Edimax EW-7811Un) suffers on battery power or it is coincidence.
 
-**Item 2: upload errors are hidden after the first one.**
-- 17:29:15 `cloud upload failing ... PUT 2026-12-11.log: HTTP 423` (Locked). Nextcloud locks a file while it is open
-  in the web interface or a client. Next and only success: `cloud upload works again` 2026-12-12 02:14:57.
-- The guard logs only the first error of a failure streak, so the 9 h in between (network was up via Ethernet) cannot
-  be told apart: still locked, or something else. Nothing was lost; the lines stayed local and caught up.
+**Item 2: HTTP 423 at every stop (a guard bug), and upload errors hidden after the first one.**
+
+Corrected 2026-12-12 16:00 (the first reading blamed Nextcloud locks from downloads or the web UI; wrong):
+- Every 423 so far came 1–2 s after a `STOP`, from the process that was stopping:
+
+  | STOP | `cloud upload failing ... HTTP 423` | PID |
+  |---|---|---|
+  | 2026-12-11 17:29:14 | 17:29:15 | 665 |
+  | 2026-12-12 15:10:23 | 15:10:25 | 956 |
+  | 2026-12-12 15:16:57 | 15:16:59 | 1726 |
+
+- Cause, in `guard_service.main`: writing `STOP` calls `on_event`, which wakes the upload thread (PUT starts); at the
+  same time the `finally` block runs `uploader.once()` in the main thread. Two concurrent PUTs of the same file:
+  Nextcloud locks the file during the first, the second gets 423. `Uploader.once()` is also not thread-safe
+  (`uploaded`, `failing`). So every restart (each CI deploy) logs one harmless but misleading 423.
+- Not the cause: downloading the file in the browser. The owner downloaded it twice (15:37, 15:49) while the running
+  process (PID 1917, since 15:17:05) uploaded without any error; the downloads were complete (9227 bytes, same as
+  local). A manual `curl -T` PUT at about 15:58 got HTTP 204.
+- I misread the journal at first: `failing` lines from different processes looked like one long streak. A process
+  only prints `works again` after it has failed itself, so silence of a new process means its uploads work.
+- Still unexplained: in the boot after the armed shutdown, PID 291 logged `failing ... Temporary failure in name
+  resolution` at 2026-12-11 20:28:56 (Wi-Fi came up at 20:29:26) and `works again` only at 2026-12-12 02:14:57.
+  The guard logs only the first error of a streak, so the 5 h 46 min in between cannot be told apart.
+  Nothing was lost; the lines stayed local and caught up.
 
 **New Wi-Fi stick (2026-12-12 14:47).** The owner replaced the Edimax EW-7811Un (RTL8188CUS, driver `rtl8192cu`) with
 an RTL8188EUS stick (USB `0bda:8179`, driver `rtl8xxxu`, firmware `rtl8188eufw.bin`, kernel 6.18.65+rpt-rpi-v6). The
@@ -43,14 +62,19 @@ If not, the old stick was the cause. The driver name for any reload must be conf
    (issue 04) only as a later fallback if the reconnect does not help. Each attempt and its result is logged.
 2. The guard writes every **change** of upload error (kind and detail, e.g. HTTP 423 → DNS error) to the journal,
    plus a reminder while it persists (e.g. hourly), and `STATUS` shows the upload state (`upload=ok` or
-   `upload=failing since=... last_error=...`).
-3. HTTP 423 is reported as "locked by Nextcloud (file open in the web UI or a client?)".
+   `upload=failing since=... last_error=...`). Journal lines carry the PID or a run id, so streaks of different
+   processes are not mixed up.
+3. HTTP 423 is reported as "locked by Nextcloud", with the reason from the response body (Sabre XML message).
+4. **Fix of the shutdown race:** no two uploads ever run at the same time. `Uploader.once()` is serialised by a lock;
+   at the end `main` stops the upload thread (`stop = True`, `wake()`, `join` with the HTTP timeout as bound) and only
+   then does the last upload. Tests: two threads calling `once()` never overlap (a fake client that fails on
+   concurrent `put`); the shutdown path uploads the `STOP` line exactly once and logs no error.
 
 ## Decisions (to make)
 
 - Profile name(s) are configuration: the production site has a different access point.
 - Whether to also record Wi-Fi state (connected or not) in the guard log, to confirm or refute "drops on battery".
-- Whether anything can avoid the 423 (e.g. a different file per upload); first see how often it happens.
+- After the fix of AC4, a 423 is a real lock on the server: watch whether it happens at all before doing more.
 
 ## Non-goals
 
