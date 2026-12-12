@@ -28,6 +28,13 @@ Charger of the UPS HAT pulled at 17:40:36 (only the HAT; the access point stays 
 - The guard logs only the first error of a failure streak, so the 9 h in between (network was up via Ethernet) cannot
   be told apart: still locked, or something else. Nothing was lost; the lines stayed local and caught up.
 
+**New Wi-Fi stick (2026-12-12 14:47).** The owner replaced the Edimax EW-7811Un (RTL8188CUS, driver `rtl8192cu`) with
+an RTL8188EUS stick (USB `0bda:8179`, driver `rtl8xxxu`, firmware `rtl8188eufw.bin`, kernel 6.18.65+rpt-rpi-v6). The
+`ubnt.Box` profile connected to the new `wlan0` unchanged: signal 91 %, gateway ping 1.7–8 ms; new MAC, so a new DHCP
+address (192.168.4.149 instead of .148). With Ethernet plugged in, the default route goes via `eth0` (metric 100 vs. 600),
+so uploads do not use Wi-Fi then. The real comparison is a battery run with Ethernet unplugged: do drops still happen?
+If not, the old stick was the cause. The driver name for any reload must be configuration (no longer `rtl8192cu`).
+
 ## Acceptance criteria (draft)
 
 1. A Wi-Fi watchdog (separate systemd unit, pure decision logic tested with injected time and states) runs
