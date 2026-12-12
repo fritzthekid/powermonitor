@@ -219,3 +219,11 @@ restart?). A fixed channel on the AP may not be enough; the watchdog (AC1) is ne
 - The Pi was up again 13 s after the power-off and charging at 1.93 A at 20:28:57, although the owner says the charger
   was unplugged hours before. Find out what powered it back up (charger plugged in? HAT behaviour?). It matters for the
   "halted Pi stays off when mains returns" caveat of `dry_run = false`.
+- **Answered 2026-12-12: it did not come back after 13 s; the clock was wrong.** aletheia has no RTC, so at boot the
+  clock starts from the last saved time (~20:28) and the journal stamps the boot "20:28:15". `uptime` and timesyncd
+  show the truth: `Initial clock synchronization to Sat 2026-12-12 02:10:31` at 111 s after boot, so the real boot was
+  **≈ 02:08:40**. The Pi stayed off for ≈ 5 h 40 min and started when the charger was plugged back in (owner active at
+  02:22, `cloud upload works again` 02:14:57). The "1.93 A at 20:28:57" is really ≈ 02:09. So with this HAT a halted
+  Pi does boot again when mains returns. Journal times before the NTP sync of a boot are not reliable; the guard
+  already flags this with `time_synced=no/yes`.
+- Also seen 2026-12-12 15:10–15:25: `PUT 2026-12-12.log: HTTP 423` again (file locked in Nextcloud), see item 2.
