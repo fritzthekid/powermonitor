@@ -95,6 +95,13 @@ Conclusions:
    concurrent `put`); the shutdown path uploads the `STOP` line exactly once and logs no error.
    **Done 2026-12-13** (`Uploader.start/close`, lock in `once`; `tests/test_upload_resilience.py`, `test_ac4_*`).
    On aletheia: after a restart the journal should show no `HTTP 423` any more.
+5. **Liveness in the cloud:** the guard writes a `STATUS` line every `status_interval_s` (default 6 h, 0 = off,
+   configuration in `guard.toml`), in addition to the one on SIGUSR1, and it is uploaded like any event. Then a gap of
+   more than that in the cloud log means the guard or the upload is down, not just "nothing changed". Background
+   (2026-12-12/13): from 22:00:25 until 14:09 no line was written at all (values within 0.1 V / 20 mA, no events), so the
+   day file 2026-12-13.log did not exist, which looked like a dead guard; it was alive (heartbeat in
+   `/var/lib/powermonitor/alive`, which is not uploaded). Test with injected time: STATUS after each interval, none
+   before; the timer is not reset by READING lines.
 
 ## Decisions (to make)
 
