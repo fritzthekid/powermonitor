@@ -16,6 +16,7 @@ mains_above_ma = -20.0     # PROVISIONAL: on mains when current > -20 mA (float 
 shutdown_v = 6.6        # MEASURED 2026-12-11: reached after 14.9 h on battery, > 64 min reserve left (5.996 V at 11:36);
                         # below ~6.75 V the voltage falls fast. HAT cut-off ~5.6 V (HY2120-OB, 2.80 V/cell)
 heartbeat_s = 60.0      # HEARTBEAT line every 60 s (unclean-boot detection); 0 = off
+status_interval_s = 21600.0  # STATUS line every 6 h, uploaded: liveness in the cloud (issue #6 AC5); 0 = off
 
 dry_run = false         # armed 2026-12-11 (owner) after the dry-run discharge run: LOW_BATTERY_SHUTDOWN -> systemctl poweroff.
                         # Caveat: if mains returns before the pack is empty, the halted Pi stays off until replugged.

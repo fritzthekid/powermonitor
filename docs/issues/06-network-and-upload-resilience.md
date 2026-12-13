@@ -109,6 +109,10 @@ Conclusions:
    day file 2026-12-13.log did not exist, which looked like a dead guard; it was alive (heartbeat in
    `/var/lib/powermonitor/alive`, which is not uploaded). Test with injected time: STATUS after each interval, none
    before; the timer is not reset by READING lines.
+   **Done 2026-12-13:** `Guard._periodic_status`, first STATUS one interval after the start, then every interval
+   (half a sample interval of tolerance for jitter); a STATUS on SIGUSR1 does not shift the rhythm. The periodic STATUS
+   carries the upload state like the one on request and wakes the upload. `guard.toml`: `status_interval_s = 21600.0`.
+   Tests `test_ac5_*` in `tests/test_upload_resilience.py`.
 
 ## Decisions (to make)
 

@@ -95,6 +95,8 @@ def run(
             sample = None
         r = guard.step(mono(), t, sample)
         for kind, kv in r.events:
+            if kind == "STATUS" and status_extra is not None:
+                kv.update(status_extra())
             events.emit(kind, t, **kv)
         if status_request is not None and status_request.is_set():
             status_request.clear()

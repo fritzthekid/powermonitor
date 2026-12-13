@@ -2,6 +2,7 @@
 
 AC2 = every change of upload error is logged, a reminder while it lasts, the state is in STATUS.
 AC3 = HTTP errors carry Nextcloud's message; 423 is named as a lock.
+AC5 = a STATUS line every status_interval_s (liveness in the cloud).
 AC4 = no two uploads ever run at the same time; at the end the upload thread is stopped first, then the last
       upload runs alone (two concurrent PUTs of one file made Nextcloud answer 423 at every stop).
 """
@@ -12,13 +13,14 @@ import threading
 import time
 import urllib.error
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from powermonitor import guard_service
 from powermonitor.cloud import DavClient, Uploader, UploadError, classify
 from powermonitor.fakebus import FakeBus
-from powermonitor.guard import Config, Guard
+from powermonitor.guard import Config, ConfigError, Guard, load_config
 from powermonitor.guard_service import Events, run
 
 
@@ -289,3 +291,84 @@ def test_ac3_error_without_body_still_reports_the_status():
     c = DavClient("https://c.example", "aletheia", "voltage-log", "pw", opener=http_error_opener(500, b""))
     with pytest.raises(UploadError, match=r"^PUT x.log: HTTP 500$"):
         c.put("x.log", b"")
+
+
+# --- AC5: periodic STATUS line (liveness in the cloud) ---------------------------------------------
+def statuses(cfg, n, start=0.0, sample=(8.48, 60.0), interval=2.0):
+    g = Guard(cfg)
+    out = []
+    for i in range(n):
+        t = start + i * interval
+        out += [t for k, _ in g.step(t, datetime(2026, 12, 13), sample).events if k == "STATUS"]
+    return out
+
+
+def test_ac5_status_every_interval_from_the_start_none_before():
+    cfg = Config(heartbeat_s=0, status_interval_s=3600)
+    assert statuses(cfg, 1800) == []  # 0 .. 3598 s
+    assert statuses(cfg, 3 * 1800 + 1) == [3600.0, 7200.0, 10800.0]
+
+
+def test_ac5_readings_do_not_reset_the_timer():
+    cfg = Config(heartbeat_s=0, status_interval_s=3600, reading_v_step=0.1, reading_ma_step=20)
+    g = Guard(cfg)
+    got = []
+    for i in range(1801):
+        sample = (8.48, 60.0 + (100 if i % 2 else 0))  # a READING on every sample
+        got += [
+            (k, i * 2) for k, _ in g.step(i * 2.0, datetime(2026, 12, 13), sample).events if k == "STATUS"
+        ]
+    assert got == [("STATUS", 3600)]
+
+
+def test_ac5_tolerates_sample_jitter():
+    cfg = Config(heartbeat_s=0, status_interval_s=3600)
+    # samples drift to 2.1 s: STATUS must not slip by a whole interval of samples each time
+    assert statuses(cfg, 3500, interval=2.1)[:2] == pytest.approx([3599.1, 7198.2], abs=1.1)
+
+
+def test_ac5_off_by_default_and_with_zero():
+    assert statuses(Config(heartbeat_s=0), 20000) == []
+    assert statuses(Config(heartbeat_s=0, status_interval_s=0), 20000) == []
+
+
+@pytest.mark.parametrize("text", ["status_interval_s = -1", "status_interval_s = 30"])
+def test_ac5_invalid_interval_is_rejected(text):
+    with pytest.raises(ConfigError):
+        load_config(text)
+
+
+def test_ac5_repo_config_has_a_status_every_6_hours():
+    cfg = load_config((Path(__file__).resolve().parent.parent / "deploy/aletheia/guard.toml").read_text())
+    assert cfg.status_interval_s == 21600
+
+
+def test_ac5_periodic_status_carries_upload_state_and_wakes_the_upload():
+    lines, wakes = [], []
+
+    class W:
+        def write(self, line):
+            lines.append(line)
+
+    events = Events(
+        W(),
+        lambda: True,
+        wall=lambda: datetime(2026, 12, 13, 20, 0),
+        echo=lambda _: None,
+        on_event=lambda: wakes.append(1),
+    )
+    t = [0.0]  # time advances only by sleep, like the real loop
+    run(
+        Guard(Config(heartbeat_s=0, status_interval_s=60)),
+        lambda: (8.48, 60.0),
+        events,
+        lambda: None,
+        mono=lambda: t[0],
+        wall=lambda: datetime(2026, 12, 13, 20, 0),
+        sleep=lambda d: t.__setitem__(0, t[0] + d),
+        max_steps=40,
+        status_extra=lambda: {"upload": "ok"},
+    )
+    status = [x for x in lines if " STATUS " in x]
+    assert len(status) == 1 and "errors=0 upload=ok" in status[0]
+    assert wakes  # STATUS is not a READING: it wakes the upload like an event

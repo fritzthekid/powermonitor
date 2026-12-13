@@ -42,6 +42,7 @@ class Config:
     mains_above_ma: float = -2.0  # PROVISIONAL: on mains when current > this (hysteresis gap)
     shutdown_v: float = 6.6  # PROVISIONAL: measured value from the discharge run replaces it
     heartbeat_s: float = 60.0  # 0 = no heartbeat
+    status_interval_s: float = 0.0  # STATUS line this often (liveness in the cloud, issue #6 AC5); 0 = off
     dry_run: bool = True  # log the shutdown, do not call it
     shunt_ohm: float = 0.1  # real shunt; 0.1 = vendor scaling. Currents and thresholds are in real mA
     # issue #5: READING line only on change (0 = off), cloud upload of the day files
@@ -95,6 +96,8 @@ def validate(cfg: Config) -> None:
         problems.append("shunt_ohm must be > 0 and <= 1")
     if cfg.heartbeat_s < 0:
         problems.append("heartbeat_s must be >= 0")
+    if cfg.status_interval_s != 0 and cfg.status_interval_s < 60:
+        problems.append("status_interval_s must be 0 (off) or >= 60")
     if not cfg.battery_below_ma < 0:
         problems.append("battery_below_ma must be negative (negative current = discharging)")
     if not cfg.battery_below_ma < cfg.mains_above_ma:
@@ -155,6 +158,7 @@ class Guard:
         self.sensor_failed = False
         self.shutdown_requested = False
         self.last_heartbeat: float | None = None
+        self.last_status: float | None = None  # start of the guard, then the last periodic STATUS
         self.last_sample = None
         self.logged: tuple[float, float] | None = None  # values of the last line that carried a reading
 
@@ -167,7 +171,21 @@ class Guard:
             self._sample(r, mono, wall, sample)
             self._reading(r, sample)
         self._heartbeat(r, mono)
+        self._periodic_status(r, mono)
         return r
+
+    def _periodic_status(self, r: Result, mono: float) -> None:
+        """STATUS every status_interval_s from the start, whatever else was logged (issue #6 AC5).
+        A STATUS on request (SIGUSR1) does not shift the rhythm."""
+        if self.cfg.status_interval_s <= 0:
+            return
+        if self.last_status is None:
+            self.last_status = mono
+            return
+        if mono - self.last_status < self.cfg.status_interval_s - self.cfg.interval_s / 2:
+            return
+        self.last_status = mono
+        r.events.append(self.status())
 
     def _reading(self, r: Result, sample) -> None:
         """READING only when a value changed enough since the last logged one (issue #5).
