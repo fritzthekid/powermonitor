@@ -93,7 +93,11 @@ def pending(files: dict[str, int], uploaded: dict[str, int]) -> list[str]:
 
 
 class Uploader:
-    """One pass: upload pending day files, then delete old uploaded ones. `run_forever` in a thread."""
+    """One pass: upload pending day files, then delete old uploaded ones. `start()` runs it in a thread.
+
+    Passes never overlap (issue #6 AC4): two concurrent PUTs of the same file make Nextcloud answer 423 to the
+    second. `close()` stops the thread first and only then makes the last pass.
+    """
 
     def __init__(
         self,
@@ -114,11 +118,17 @@ class Uploader:
         self.failing = False
         self.event = threading.Event()
         self.stop = False
+        self.lock = threading.Lock()
+        self.thread: threading.Thread | None = None
 
     def wake(self) -> None:
         self.event.set()
 
     def once(self) -> None:
+        with self.lock:
+            self._once()
+
+    def _once(self) -> None:
         files = day_files(self.log_dir)
         try:
             for name in pending(files, self.uploaded):
@@ -141,3 +151,19 @@ class Uploader:
             self.once()
             self.event.wait(self.interval_s)
             self.event.clear()
+
+    def start(self) -> None:
+        self.thread = threading.Thread(target=self.run_forever, name="cloud-upload", daemon=True)
+        self.thread.start()
+
+    def close(self, join_timeout: float = 45.0) -> None:
+        """Stop the thread (waits for a pass in progress), then make the last pass alone.
+        If the thread is still busy after join_timeout (hung network), skip the last pass."""
+        self.stop = True
+        self.event.set()
+        if self.thread is not None:
+            self.thread.join(join_timeout)
+            if self.thread.is_alive():
+                self.warn("cloud upload: last pass skipped, an upload is still running")
+                return
+        self.once()

@@ -93,6 +93,8 @@ Conclusions:
    at the end `main` stops the upload thread (`stop = True`, `wake()`, `join` with the HTTP timeout as bound) and only
    then does the last upload. Tests: two threads calling `once()` never overlap (a fake client that fails on
    concurrent `put`); the shutdown path uploads the `STOP` line exactly once and logs no error.
+   **Done 2026-12-13** (`Uploader.start/close`, lock in `once`; `tests/test_upload_resilience.py`, `test_ac4_*`).
+   On aletheia: after a restart the journal should show no `HTTP 423` any more.
 
 ## Decisions (to make)
 

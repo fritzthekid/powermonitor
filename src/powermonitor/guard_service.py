@@ -166,7 +166,7 @@ def start_uploader(cfg, log_dir: Path):
         return None
     client = DavClient(cfg.cloud_url, cfg.cloud_user, cfg.cloud_dir, password)
     up = Uploader(log_dir, client, cfg.upload_interval_s, cfg.keep_days)
-    threading.Thread(target=up.run_forever, name="cloud-upload", daemon=True).start()
+    up.start()
     return up
 
 
@@ -231,9 +231,9 @@ def main(argv=None) -> int:
             events.emit("STOP")
     finally:
         daylog.close()
-        if uploader:  # last upload attempt, bounded by the HTTP timeout
+        if uploader:  # stop the upload thread, then the last upload alone (no concurrent PUT, issue #6 AC4)
             with contextlib.suppress(Exception):
-                uploader.once()
+                uploader.close()
     return 0
 
 
