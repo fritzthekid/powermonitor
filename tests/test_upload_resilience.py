@@ -1,16 +1,25 @@
 """Issue #6: Wi-Fi recovery and upload resilience.
 
+AC2 = every change of upload error is logged, a reminder while it lasts, the state is in STATUS.
+AC3 = HTTP errors carry Nextcloud's message; 423 is named as a lock.
 AC4 = no two uploads ever run at the same time; at the end the upload thread is stopped first, then the last
       upload runs alone (two concurrent PUTs of one file made Nextcloud answer 423 at every stop).
 """
 
+import io
+import socket
 import threading
 import time
-from datetime import date
+import urllib.error
+from datetime import date, datetime, timedelta
+
+import pytest
 
 from powermonitor import guard_service
-from powermonitor.cloud import Uploader
+from powermonitor.cloud import DavClient, Uploader, UploadError, classify
 from powermonitor.fakebus import FakeBus
+from powermonitor.guard import Config, Guard
+from powermonitor.guard_service import Events, run
 
 
 class SlowClient:
@@ -102,6 +111,9 @@ def test_ac4_service_closes_the_uploader_after_stop(tmp_path, monkeypatch):
         def close(self):
             calls.append("close")
 
+        def status_kv(self):
+            return {"upload": "ok"}
+
     monkeypatch.setattr(guard_service, "NtpSynced", lambda: lambda: True)
     monkeypatch.setattr("powermonitor.adapters.i2c.open_bus", lambda n: FakeBus())
     monkeypatch.setattr(guard_service, "start_uploader", lambda cfg, log_dir: FakeUploader())
@@ -113,3 +125,167 @@ def test_ac4_service_closes_the_uploader_after_stop(tmp_path, monkeypatch):
     )
     assert calls[-1] == "close" and "once" not in calls  # no extra pass racing the woken thread
     assert calls.count("close") == 1
+
+
+# --- AC2: every change of upload error is visible, reminder while it lasts, state in STATUS -------
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+        self.wall0 = datetime(2026, 12, 13, 20, 0, 0)
+
+    def mono(self):
+        return self.t
+
+    def wall(self):
+        return self.wall0 + timedelta(seconds=self.t)
+
+
+class ScriptedClient:
+    """put raises the next scripted error (None = success)."""
+
+    def __init__(self, script):
+        self.script = list(script)
+
+    def put(self, name, data):
+        e = self.script.pop(0) if self.script else None
+        if e is not None:
+            raise e
+
+
+def errors_uploader(tmp_path, script, clock, warnings, reminder_s=3600):
+    (tmp_path / "2026-12-13.log").write_text("a\n")
+    return Uploader(
+        tmp_path,
+        ScriptedClient(script),
+        today=lambda: date(2026, 12, 13),
+        warn=warnings.append,
+        reminder_s=reminder_s,
+        wall=clock.wall,
+        mono=clock.mono,
+    )
+
+
+def dns_error():
+    return urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution"))
+
+
+def test_ac2_first_error_change_of_error_and_recovery_are_logged(tmp_path):
+    c, w = Clock(), []
+    up = errors_uploader(tmp_path, [dns_error(), dns_error(), UploadError("PUT x", 423), None], c, w)
+    for dt in (0, 300, 600, 900):
+        c.t = dt
+        up.once()
+    assert len(w) == 3
+    assert w[0].startswith("cloud upload failing (lines stay local until it works): <urlopen error")
+    assert (
+        w[1]
+        == "cloud upload still failing since 2026-12-13 20:00:00, now: PUT x: HTTP 423 locked by Nextcloud"
+    )
+    assert w[2] == "cloud upload works again after 15m00s"
+
+
+def test_ac2_same_error_is_repeated_only_as_hourly_reminder(tmp_path):
+    c, w = Clock(), []
+    up = errors_uploader(tmp_path, [dns_error()] * 30, c, w)
+    for i in range(25):  # every 5 min for 2 h
+        c.t = i * 300
+        up.once()
+    assert [x.split(":")[0] for x in w] == [
+        "cloud upload failing (lines stay local until it works)",
+        "cloud upload still failing since 2026-12-13 20",
+        "cloud upload still failing since 2026-12-13 20",
+    ]
+
+
+def test_ac2_status_shows_upload_state(tmp_path):
+    c, w = Clock(), []
+    up = errors_uploader(tmp_path, [dns_error(), None], c, w)
+    assert up.status_kv() == {"upload": "pending"}
+    c.t = 60
+    up.once()
+    assert up.status_kv() == {
+        "upload": "failing",
+        "upload_since": datetime(2026, 12, 13, 20, 1, 0),
+        "upload_error": "dns",
+    }
+    up.once()
+    assert up.status_kv() == {"upload": "ok"}
+
+
+@pytest.mark.parametrize(
+    "error, code",
+    [
+        (urllib.error.URLError(socket.gaierror(-3, "x")), "dns"),
+        (urllib.error.URLError(TimeoutError()), "timeout"),
+        (TimeoutError("read timed out"), "timeout"),
+        (urllib.error.URLError(ConnectionRefusedError()), "refused"),
+        (urllib.error.URLError(OSError(101, "Network is unreachable")), "network"),
+        (UploadError("PUT x", 401), "http_401"),
+        (PermissionError("local file"), "error"),
+    ],
+)
+def test_ac2_error_codes(error, code):
+    assert classify(error) == code
+
+
+def test_ac2_status_line_carries_the_upload_state():
+    lines = []
+
+    class W:
+        def write(self, line):
+            lines.append(line)
+
+    events = Events(W(), lambda: True, wall=lambda: datetime(2026, 12, 13, 20, 0), echo=lambda _: None)
+    flag = threading.Event()
+    flag.set()
+    extra = {"upload": "failing", "upload_since": datetime(2026, 12, 13, 19, 0), "upload_error": "http_423"}
+    run(
+        Guard(Config(heartbeat_s=0)),
+        lambda: (8.4, 60.0),
+        events,
+        lambda: None,
+        mono=lambda: 0,
+        wall=lambda: datetime(2026, 12, 13, 20, 0),
+        sleep=lambda d: None,
+        max_steps=1,
+        status_request=flag,
+        status_extra=lambda: extra,
+    )
+    status = [x for x in lines if " STATUS " in x][0]
+    assert 'upload=failing upload_since="2026-12-13 19:00:00" upload_error=http_423' in status
+
+
+# --- AC3: Nextcloud's reason, 423 named as a lock -------------------------------------------------
+SABRE_423 = (
+    b'<?xml version="1.0" encoding="utf-8"?>\n<d:error xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns">'
+    b"<s:exception>OCA\\DAV\\Connector\\Sabre\\Exception\\FileLocked</s:exception>"
+    b'<s:message>"voltage-log/2026-12-13.log" is locked</s:message></d:error>'
+)
+
+
+def http_error_opener(code, body):
+    def opener(req, timeout):
+        if req.get_method() == "MKCOL":
+            raise urllib.error.HTTPError(req.full_url, 405, "exists", {}, io.BytesIO(b""))
+        raise urllib.error.HTTPError(req.full_url, code, "x", {}, io.BytesIO(body))
+
+    return opener
+
+
+def test_ac3_423_names_the_lock_and_nextclouds_message():
+    c = DavClient(
+        "https://c.example", "aletheia", "voltage-log", "pw", opener=http_error_opener(423, SABRE_423)
+    )
+    with pytest.raises(UploadError) as e:
+        c.put("2026-12-13.log", b"a\n")
+    assert (
+        str(e.value)
+        == 'PUT 2026-12-13.log: HTTP 423 locked by Nextcloud: "voltage-log/2026-12-13.log" is locked'
+    )
+    assert classify(e.value) == "http_423"
+
+
+def test_ac3_error_without_body_still_reports_the_status():
+    c = DavClient("https://c.example", "aletheia", "voltage-log", "pw", opener=http_error_opener(500, b""))
+    with pytest.raises(UploadError, match=r"^PUT x.log: HTTP 500$"):
+        c.put("x.log", b"")

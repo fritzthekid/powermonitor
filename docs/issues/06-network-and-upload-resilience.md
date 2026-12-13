@@ -86,15 +86,22 @@ Conclusions:
    (issue 04) only as a later fallback if the reconnect does not help. Each attempt and its result is logged.
 2. The guard writes every **change** of upload error (kind and detail, e.g. HTTP 423 → DNS error) to the journal,
    plus a reminder while it persists (e.g. hourly), and `STATUS` shows the upload state (`upload=ok` or
-   `upload=failing since=... last_error=...`). Journal lines carry the PID or a run id, so streaks of different
-   processes are not mixed up.
+   `upload=failing since=... last_error=...`). (Telling the streaks of different processes apart needs no code:
+   journald shows the PID with every line, e.g. `undervolt-guard.sh[3149]`.)
+   **Done 2026-12-13:** journal lines `cloud upload failing ...` (first), `... still failing since ..., now: ...`
+   (error changed), `... still failing since ...: ...` (reminder, `reminder_s` = 1 h), `cloud upload works again after
+   15m00s`; STATUS fields `upload=pending|ok|failing|off`, when failing `upload_since="..." upload_error=<code>` with
+   code `dns|timeout|refused|network|http_<status>|error`. Tests `test_ac2_*` in `tests/test_upload_resilience.py`.
 3. HTTP 423 is reported as "locked by Nextcloud", with the reason from the response body (Sabre XML message).
+   **Done 2026-12-13:** e.g. `PUT 2026-12-13.log: HTTP 423 locked by Nextcloud: "voltage-log/2026-12-13.log" is locked`.
+   Tests `test_ac3_*`.
 4. **Fix of the shutdown race:** no two uploads ever run at the same time. `Uploader.once()` is serialised by a lock;
    at the end `main` stops the upload thread (`stop = True`, `wake()`, `join` with the HTTP timeout as bound) and only
    then does the last upload. Tests: two threads calling `once()` never overlap (a fake client that fails on
    concurrent `put`); the shutdown path uploads the `STOP` line exactly once and logs no error.
    **Done 2026-12-13** (`Uploader.start/close`, lock in `once`; `tests/test_upload_resilience.py`, `test_ac4_*`).
-   On aletheia: after a restart the journal should show no `HTTP 423` any more.
+   **Verified on aletheia 2026-12-13 14:19** (`make restart`): STOP 14:19:01, stopped 14:19:03, START 14:19:08, no
+   `cloud upload failing` and no 423 in the journal.
 5. **Liveness in the cloud:** the guard writes a `STATUS` line every `status_interval_s` (default 6 h, 0 = off,
    configuration in `guard.toml`), in addition to the one on SIGUSR1, and it is uploaded like any event. Then a gap of
    more than that in the cloud log means the guard or the upload is down, not just "nothing changed". Background

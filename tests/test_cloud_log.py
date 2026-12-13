@@ -294,7 +294,7 @@ def test_ac2_network_failure_keeps_lines_local_and_warns_once(tmp_path):
     assert len(warnings) == 1
     http.status = {"MKCOL": 405}
     up.once()
-    assert warnings[-1] == "cloud upload works again"
+    assert warnings[-1].startswith("cloud upload works again after ")
     assert not (tmp_path / "2026-12-01.log").exists()  # uploaded and old -> pruned
 
 

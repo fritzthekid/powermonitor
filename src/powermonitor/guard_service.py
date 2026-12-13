@@ -80,9 +80,11 @@ def run(
     sleep=time.sleep,
     max_steps: int | None = None,
     status_request: threading.Event | None = None,
+    status_extra=None,
 ) -> None:
     """Main loop. read() returns (bus_v, current_ma) or raises. shutdown() is called at most once,
-    and never in dry-run mode. When status_request is set (SIGUSR1), a STATUS line is logged."""
+    and never in dry-run mode. When status_request is set (SIGUSR1), a STATUS line is logged;
+    status_extra() adds fields to it (the upload state)."""
     start = mono()
     n = 0
     while max_steps is None or n < max_steps:
@@ -97,6 +99,8 @@ def run(
         if status_request is not None and status_request.is_set():
             status_request.clear()
             kind, kv = guard.status()
+            if status_extra is not None:
+                kv.update(status_extra())
             events.emit(kind, t, **kv)
         if r.shutdown and not guard.cfg.dry_run:
             shutdown()
@@ -226,7 +230,14 @@ def main(argv=None) -> int:
             return s.bus_v, s.current_ma
 
         try:
-            run(Guard(cfg), read, events, poweroff, status_request=status_request)
+            run(
+                Guard(cfg),
+                read,
+                events,
+                poweroff,
+                status_request=status_request,
+                status_extra=uploader.status_kv if uploader else lambda: {"upload": "off"},
+            )
         finally:
             events.emit("STOP")
     finally:
