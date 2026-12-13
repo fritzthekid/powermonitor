@@ -54,6 +54,30 @@ address (192.168.4.149 instead of .148). With Ethernet plugged in, the default r
 so uploads do not use Wi-Fi then. The real comparison is a battery run with Ethernet unplugged: do drops still happen?
 If not, the old stick was the cause. The driver name for any reload must be configuration (no longer `rtl8192cu`).
 
+**Drop with the new stick, on mains (2026-12-12 22:00).** Ethernet unplugged, aletheia on mains, RTL8188EUS:
+
+| Time | Event (journal) |
+|---|---|
+| 17:27:37 | last line that reached Nextcloud (the guard uploads only when the file grows) |
+| 22:00:15 | `wpa_supplicant: CTRL-EVENT-BEACON-LOSS` (no beacons from the access point) |
+| 22:00:18 | `CTRL-EVENT-DISCONNECTED reason=4 locally_generated=1`; re-auth: `send auth ... (try 3/3)`, `authentication ... timed out` |
+| 22:00:33 | NM: `link timed out`, `activated -> failed (ssid-not-found)` |
+| 22:00:52 | NM autoconnect: `authenticated`, associated, `4way_handshake -> disconnected`; NM: `disconnected during association, asking for new key`, `no secrets: No agents were available`, `failed (no-secrets)`. **No further attempt.** |
+| 22:01:43 | guard: `cloud upload failing ... urlopen error` (lines stay local) |
+| 12-13 ~14:00 | owner on the serial console; Ethernet plugged in → `cloud upload works again` 14:06:47 |
+| 12-13 ~14:07 | owner: `sudo nmcli connection up ubnt.Box` → connected at once (signal 96 %, gateway ping 2–4 ms) |
+
+Conclusions:
+- **Not the stick, not the battery:** the same sequence happened with the Edimax (12-11 01:55, 07:59, 17:45, on battery)
+  and with the new stick on mains.
+- **Trigger: the access point is gone for 30–40 s** (beacon loss, no answer to auth), and the first handshake after it
+  returns fails (AP probably not fully up). Times so far: 01:55, 07:59, 17:45, 22:00. Cause on the AP side unknown
+  (scheduled restart? channel change?); the AP is always powered.
+- **The real problem is NetworkManager:** one failed 4-way handshake makes it ask for a new key; without a secret agent
+  (headless) that ends in `no-secrets` and the profile stays blocked. `autoconnect-retries = 0` (still set) does not
+  help. A plain `nmcli connection up ubnt.Box` recovers at once, which is what AC1's watchdog does.
+- Until the watchdog exists: keep Ethernet plugged in or the serial console at hand.
+
 ## Acceptance criteria (draft)
 
 1. A Wi-Fi watchdog (separate systemd unit, pure decision logic tested with injected time and states) runs
