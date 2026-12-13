@@ -128,12 +128,34 @@ different access point anyway.
 - The new upload error logging (AC2) worked on its first real failure: `17:54:03 cloud upload failing ...`,
   `18:09:04 cloud upload works again after 15m01s` (Ethernet plugged in).
 
+**Why NetworkManager gives up: the 17:52 drop in detail (2026-12-13).** Kernel, `wpa_supplicant` and NM lines:
+
+| Time | What happens |
+|---|---|
+| 17:52:00.71 | `CTRL-EVENT-BEACON-LOSS` (the AP left channel 11) |
+| 17:52:03.28 | `CTRL-EVENT-DISCONNECTED reason=4 locally_generated=1` |
+| 17:52:04.65 – 05.27 | **attempt 1** on the old channel 11: `send auth ... (try 1/3)` … `(try 3/3)` within 0.6 s, `authentication ... timed out`. The kernel's 3 tries in `dmesg` are one attempt. |
+| 17:52:18.71 | NM: `activated -> failed (ssid-not-found)` |
+| 17:52:36.87 | NM: `auto-activating connection 'ubnt.Box'` |
+| 17:52:37.30 – .36 | **attempt 2** on channel 1: `authenticated`, `associated`, then at once `deauthenticated ... (Reason: 2=PREV_AUTH_NOT_VALID)`: the AP still holds stale state for aletheia from before the switch |
+| 17:52:37.37 | `wpa_supplicant`: `4-Way Handshake failed - pre-shared key may be incorrect`, `SSID-TEMP-DISABLED ... reason=WRONG_KEY` |
+| 17:52:37.41 – .44 | NM: `disconnected during association, asking for new key` → `no secrets: No agents were available` → `failed (no-secrets)`: **profile blocked, no further attempt** |
+
+- Two attempts within 33 s; the second was not a wrong password but the AP rejecting a stale association. NM takes it
+  as a wrong key, and on a headless system (no secret agent) blocks the profile at once.
+- `connection.auth-retries = -1` (NM default, 3) does not help: without an agent NM fails immediately.
+- A later attempt works: the owner's `nmcli device connect wlan0` (~18:10) connected at once.
+
 ## Acceptance criteria (draft)
 
 1. A Wi-Fi watchdog (separate systemd unit, pure decision logic tested with injected time and states) runs
    `nmcli connection up <profile>` when the configured Wi-Fi profile has not been activated for F consecutive checks;
    at most once per cool-down; never touches `eth0`, the firewall or other connections; never reboots. Driver reload
    (issue 04) only as a later fallback if the reconnect does not help. Each attempt and its result is logged.
+   Refinements (2026-12-13): reconnect **the device** (`nmcli device connect wlan0`), so NM picks the best visible
+   profile by priority (home: `ubnt.Box` and a fallback AP; production site: its own profile) instead of a fixed
+   profile name; wait 30–60 s after the drop before the first reconnect, so the AP has dropped its stale state
+   (`PREV_AUTH_NOT_VALID`, see the 17:52 detail).
 2. The guard writes every **change** of upload error (kind and detail, e.g. HTTP 423 → DNS error) to the journal,
    plus a reminder while it persists (e.g. hourly), and `STATUS` shows the upload state (`upload=ok` or
    `upload=failing since=... last_error=...`). (Telling the streaks of different processes apart needs no code:
