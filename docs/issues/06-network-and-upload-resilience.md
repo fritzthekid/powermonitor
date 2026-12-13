@@ -101,6 +101,33 @@ signal), or firmware. **USER ACTION:** look in the AP / controller log at 2026-1
 07:59:33, 17:45:00 and 2026-12-12 22:00:15. Independent of the cause, aletheia needs AC1; the production site has a
 different access point anyway.
 
+**The access point changes channel: that is when aletheia drops off (found 2026-12-13).** From the
+`wpa_supplicant` lines `SME: Trying to authenticate ... freq=` and `CTRL-EVENT-BEACON-LOSS` of the last three boots:
+
+| Time | Channel | Event |
+|---|---|---|
+| 2026-12-10 20:12 | 1 (2412 MHz) | connected |
+| 2026-12-11 01:55 | **11** (2462 MHz) | drop, reconnected on 11 |
+| 2026-12-11 17:45 | **1** | drop → `no-secrets`, NM gave up |
+| 2026-12-11 20:29 | 1 | connected after the reboot |
+| 2026-12-12 09:08 – 2026-12-13 14:07 | 11 | (switched back to 11 in between; Ethernet was in, not seen) |
+| 2026-12-12 22:00 | 11 | beacon loss, both attempts on 11, handshake failed → NM gave up |
+| 2026-12-13 17:20:44 | 11 | beacon loss, recovered by itself |
+| 2026-12-13 17:52:04 | 11 | beacon loss, first attempt on the old channel 11 |
+| 2026-12-13 17:52:37 | **1** | attempt on channel 1, handshake failed → `no-secrets`, NM gave up |
+| 2026-12-13 ~18:10 | 1 | `nmcli device connect wlan0` (owner) → connected, signal 85 % |
+
+- The access point switches between channel 1 and 11 on its own (automatic channel selection or a scheduled channel
+  optimisation). Clients lose it for 30–40 s; the first handshake on the new channel fails, and NetworkManager gives up.
+  2026-12-12 22:00 is not fully explained by this (both attempts on 11; maybe switched away and back).
+- Moving the Pi about 1 m away from the access point (owner, 2026-12-13, to avoid overloading the receiver) lowered
+  the signal from 96–100 % to 85 %, but did not prevent the drop at 17:52.
+- **Fix on the access point (USER ACTION):** set a fixed channel instead of "auto" and switch off automatic or nightly
+  channel optimisation (UniFi: radio settings of the AP). Then watch whether drops stop.
+- **Fix on aletheia:** AC1 (watchdog), needed anyway for the production site, where the access point is not ours.
+- The new upload error logging (AC2) worked on its first real failure: `17:54:03 cloud upload failing ...`,
+  `18:09:04 cloud upload works again after 15m01s` (Ethernet plugged in).
+
 ## Acceptance criteria (draft)
 
 1. A Wi-Fi watchdog (separate systemd unit, pure decision logic tested with injected time and states) runs
