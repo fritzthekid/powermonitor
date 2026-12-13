@@ -78,6 +78,29 @@ Conclusions:
   help. A plain `nmcli connection up ubnt.Box` recovers at once, which is what AC1's watchdog does.
 - Until the watchdog exists: keep Ethernet plugged in or the serial console at hand.
 
+**History and ruled-out causes (owner's earlier sessions since 2026-12-04, checked again 2026-12-13).**
+
+The drops started before the UPS HAT and before the new stick. On 2026-12-05 23:58:38 (old stick, Pi on a power bank)
+the old driver logged `rtlwifi: AP off, try to reconnect now`, `Connection to AP ... lost`, then the client switched to a
+second access point with the same SSID, which did not answer the authentication (3 tries, timeout).
+
+| Suspect | Result | Source |
+|---|---|---|
+| Wi-Fi power save | off: `802-11-wireless.powersave = disable` on the profile since 2026-12-04/05; `iw dev wlan0 get power_save` → off (2026-12-13) | owner, checked |
+| Supply voltage | `vcgencmd get_throttled` = `0x0`, ≈ 4.94 V, no voltage messages at the drop (power bank, 2026-12-06) | owner |
+| Roaming to the second AP | the profile is bound to the first AP's BSSID since 2026-12-05/06; at 2026-12-12 22:00 all attempts went to that AP only | checked |
+| Stick / driver | same pattern with RTL8188CUS (`rtl8192cu`) and RTL8188EUS (`rtl8xxxu`) | journal |
+| Battery operation | 2026-12-12 22:00 was on mains | journal |
+| Regulatory domain | `country DE` | owner |
+| NM giving up for good | `autoconnect-retries = 0` set; does not help after `no-secrets` | journal |
+
+Common pattern: the access point stops sending beacons (`BEACON-LOSS` / `AP off`), does not answer authentication for
+30–40 s, and NetworkManager gives up after the first failed handshake. Most likely cause: on the access point (a Ubiquiti
+device, by its MAC prefix): scheduled channel optimisation or restart, a "minimum RSSI" kick (unlikely at 96–100 %
+signal), or firmware. **USER ACTION:** look in the AP / controller log at 2026-12-05 23:58:38, 2026-12-11 01:55:27,
+07:59:33, 17:45:00 and 2026-12-12 22:00:15. Independent of the cause, aletheia needs AC1; the production site has a
+different access point anyway.
+
 ## Acceptance criteria (draft)
 
 1. A Wi-Fi watchdog (separate systemd unit, pure decision logic tested with injected time and states) runs
