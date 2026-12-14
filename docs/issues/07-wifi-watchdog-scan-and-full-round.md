@@ -47,5 +47,10 @@ GitHub: #7. Opened 2026-12-14. Builds on issue #6 (AC1, the watchdog). Feature d
 **Done in code 2026-12-14** (`src/powermonitor/wifi_watchdog.py`: `plan`, `attempt`, `scan_summary`, adapters
 `wifi_profiles`, `scan`, `connection_up`). Checked on aletheia, read-only (temporary copy, dry run, Wi-Fi up): both
 profiles found (1.4 s), scan 2.6 s, `WIFI_SCAN` summary and the dry-run plans for a normal and a full round correct.
-Open: the scan while connected listed only one access point where earlier scans showed two with the same SSID.
+The scan listed only one access point: the second one with the same SSID is only visible from another spot
+(owner, 2026-12-14); a second source is planned in the basement, where aletheia may move.
+**Caveat for that move:** the home profile is bound to one access point's BSSID (set 2026-12-05/06 against roaming
+to the weak AP). The scan matches by SSID, so at a spot where only the other access point is visible it shows the
+profile as visible, but neither `device connect` nor the full round can use that access point. Before the move,
+either remove the binding or add a second profile bound to the other access point (USER ACTION).
 **Not yet verified:** a real drop handled by the new rounds.
