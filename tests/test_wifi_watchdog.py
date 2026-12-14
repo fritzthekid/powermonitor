@@ -152,3 +152,21 @@ def test_ac1_main_logs_start_and_stop_in_the_guard_line_format(monkeypatch, caps
     assert out[0].split()[2] == "START" and "device=wlan0" in out[0] and "dry_run=yes" in out[0]
     assert out[1].split()[2] == "STOP"
     assert ww.main(["--check-s", "0"]) == 2
+
+
+def test_ac1_result_detail_has_no_terminal_escapes_or_control_characters():
+    out = "\x1b[2K Device 'wlan0' successfully activated with '967c'.\r\n"
+    ok, detail = reconnect("wlan0", run=FakeRun(out=out))
+    assert detail == "Device 'wlan0' successfully activated with '967c'."
+    assert detail.isprintable()
+
+
+def test_ac1_checks_every_30_s_by_default():
+    """nmcli costs ~0.2 s CPU per call on the Pi 1 (37 s CPU in 17 min at 10 s)."""
+    assert Settings().check_s == 30.0
+    wd, t, rec = Watchdog(Settings()), 0.0, []
+    for st in [UP] + [DOWN] * 12:  # one check every 30 s
+        if wd.step(t, st).reconnect:
+            rec.append(t)
+        t += 30
+    assert rec == [90.0, 210.0, 330.0]  # down at 30 s: first attempt at the first check >= 45 s later

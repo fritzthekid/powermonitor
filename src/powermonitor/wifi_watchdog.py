@@ -19,6 +19,7 @@ WIFI_UP, WIFI_ABSENT, START/STOP. Decision logic (`Watchdog`) is pure; nmcli liv
 from __future__ import annotations
 
 import argparse
+import re
 import signal
 import subprocess
 import sys
@@ -36,7 +37,7 @@ ABSENT_BELOW = 30  # unknown (0), unmanaged (10), unavailable (20): stick missin
 @dataclass
 class Settings:
     device: str = "wlan0"
-    check_s: float = 10.0
+    check_s: float = 30.0  # each check starts nmcli: ~0.2 s CPU on the Pi 1, so not more often
     grace_s: float = 45.0
     retry_s: float = 120.0
     busy_max_s: float = 120.0
@@ -166,6 +167,17 @@ def read_state(device: str, run=subprocess.run) -> int | None:
     return None
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def clean(text: str) -> str:
+    """nmcli output as one printable line: no terminal escapes (e.g. ESC[2K, which made journald show
+    the line as blob data), no control characters, no double quotes (the value is quoted in the log line)."""
+    text = _ANSI.sub("", text)
+    text = "".join(c if c.isprintable() else " " for c in text)
+    return " ".join(text.split()).replace('"', "'")[:160]
+
+
 def reconnect(device: str, run=subprocess.run) -> tuple[bool, str]:
     """`nmcli --wait 60 device connect <device>`: NM activates the best available profile for it."""
     try:
@@ -173,8 +185,8 @@ def reconnect(device: str, run=subprocess.run) -> tuple[bool, str]:
             ["nmcli", "--wait", "60", "device", "connect", device], capture_output=True, text=True, timeout=75
         )
     except (OSError, subprocess.SubprocessError) as e:
-        return False, str(e)[:160]
-    text = " ".join((res.stdout + res.stderr).split()).replace('"', "'")[:160]
+        return False, clean(str(e))
+    text = clean(res.stdout + res.stderr)
     return res.returncode == 0, text
 
 

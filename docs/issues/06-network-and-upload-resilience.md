@@ -169,7 +169,11 @@ restart?). A fixed channel on the AP may not be enough; the watchdog (AC1) is ne
    `WIFI_RECONNECT`, `WIFI_RECONNECT_RESULT ok=yes|no detail="..."`, `WIFI_UP down_s=... attempts=...`,
    `WIFI_ABSENT`. Tests `test_ac1_*` in `tests/test_wifi_watchdog.py`. Dry run on aletheia 2026-12-14 11:17 (Wi-Fi
    down since 06:49, shortened times): `WIFI_DOWN nm_state=30`, `WIFI_RECONNECT attempt=1 ... dry_run=yes`.
-   Install: `docs/DEVELOPMENT.md` USER ACTION 5. Not yet verified: a real reconnect by the installed unit.
+   Install: `docs/DEVELOPMENT.md` USER ACTION 5.
+   **Verified on aletheia 2026-12-14** (installed 12:12, Wi-Fi down since 06:49): `12:12:44 WIFI_DOWN nm_state=30`,
+   `12:13:37 WIFI_RECONNECT attempt=1 down_s=53`, `12:13:40 WIFI_RECONNECT_RESULT ok=yes`, `12:13:50 WIFI_UP down_s=66
+   attempts=1`. Tuning afterwards: checks every 30 s instead of 10 s (each check starts nmcli: 37 s CPU in 17 min at
+   10 s on the Pi 1), and terminal escapes stripped from nmcli's output (journald showed the result line as blob).
 2. The guard writes every **change** of upload error (kind and detail, e.g. HTTP 423 → DNS error) to the journal,
    plus a reminder while it persists (e.g. hourly), and `STATUS` shows the upload state (`upload=ok` or
    `upload=failing since=... last_error=...`). (Telling the streaks of different processes apart needs no code:
