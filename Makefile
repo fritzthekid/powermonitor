@@ -9,6 +9,7 @@
 #   make status          service status, alive file and the last lines of today's log
 #   make status-now      ask the guard for a STATUS line now (SIGUSR1; needs the sudoers rule)
 #   make ci              test + deploy + check-aletheia + restart (what CI runs on main)
+#   make hooks           use the repo's git hooks (.githooks/pre-commit: lint + tests on staged files)
 #
 # Never reboots or powers off anything, never touches network or firewall config.
 
@@ -23,7 +24,7 @@ SSH  := ssh -o BatchMode=yes -o ConnectTimeout=10
 RSYNC := rsync -rlt --delete --exclude __pycache__ -e "$(SSH)"
 REMOTE_PY := cd $(DEPLOY_DIR) && PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 python3
 
-.PHONY: test lint deploy check-aletheia restart status status-now ci clean
+.PHONY: test lint deploy check-aletheia restart status status-now ci clean hooks
 
 $(VENV)/.stamp: requirements-ci.txt
 	$(UV) venv -q --clear --python $(PYTHON_VERSION) $(VENV)
@@ -69,6 +70,10 @@ status-now:
 	  tail -1 /var/log/powermonitor/$$(date +%F).log'
 
 ci: test deploy check-aletheia restart
+
+hooks:
+	git config core.hooksPath .githooks
+	@echo "pre-commit hook active (.githooks/pre-commit); bypass once with git commit --no-verify"
 
 clean:
 	rm -rf .venv-ci

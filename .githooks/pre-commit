@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# pre-commit hook for powermonitor. Install once per clone: make hooks
+#
+# 1. refuses files that must never be committed (.claude/, bck/, *.env, app passwords)
+# 2. refuses added lines that look like a Nextcloud app password or a MAC address / BSSID (public repo)
+# 3. runs lint (ruff check, ruff format --check, unit verify) and the unit tests on the STAGED content,
+#    exported to a temporary directory, so unstaged edits cannot make a broken commit pass.
+# Bypass in an emergency: git commit --no-verify
+set -euo pipefail
+
+REPO=$(git rev-parse --show-toplevel)
+PY="$REPO/.venv-ci/bin/python"
+fail() { printf 'pre-commit: %s\n' "$*" >&2; exit 1; }
+
+# 1. forbidden paths
+bad=$(git diff --cached --name-only --diff-filter=ACMR |
+  grep -E '^(\.claude/|bck/)|\.env$|(^|/)app_password' || true)
+[ -z "$bad" ] || fail "these files must not be committed:
+$bad"
+
+# 2. secrets / network identifiers in added lines
+added=$(git diff --cached -U0 --diff-filter=ACMR -- . ':!.githooks/pre-commit' | grep -E '^\+[^+]' || true)
+if grep -qE '\b[A-Za-z0-9]{5}(-[A-Za-z0-9]{5}){4}\b' <<<"$added"; then
+  fail "an added line looks like a Nextcloud app password (xxxxx-xxxxx-xxxxx-xxxxx-xxxxx)"
+fi
+if grep -qiE '\b([0-9a-f]{2}:){5}[0-9a-f]{2}\b' <<<"$added"; then
+  fail "an added line contains a MAC address / BSSID; the repo is public"
+fi
+
+# 3. lint + tests on the staged tree
+[ -x "$PY" ] || (cd "$REPO" && make -s .venv-ci/.stamp)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+git checkout-index -a --prefix="$tmp/"
+cd "$tmp"
+"$PY" -m ruff check -q src tests deploy || fail "ruff check failed (make lint)"
+"$PY" -m ruff format -q --check src tests deploy || fail "ruff format failed (run: .venv-ci/bin/ruff format src tests deploy)"
+"$PY" deploy/verify_units.py >/dev/null || fail "unit verify failed (make lint)"
+PYTHONDONTWRITEBYTECODE=1 "$PY" -m pytest -q -p no:cacheprovider >/dev/null 2>&1 ||
+  fail "tests failed (make test)"
+echo "pre-commit: lint + tests ok" >&2

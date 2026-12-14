@@ -6,6 +6,7 @@ runs the tests on every push and, on `main`, deploys the code to aletheia over s
 | Command | What it does | Needs |
 |---|---|---|
 | `make test` | all unit tests, with Python 3.13.5 as on aletheia (venv `.venv-ci` via uv) | — |
+| `make hooks` | once per clone: activates `.githooks/pre-commit` (refuses `.claude/`, `bck/`, `*.env`, app passwords and MAC addresses/BSSIDs; runs lint + tests on the staged files; bypass with `git commit --no-verify`) | — |
 | `make lint` | ruff check + format check, `systemd-analyze verify` on `deploy/**/*.service` | — |
 | `make deploy` | rsync `src/ bin/ deploy/aletheia/` to `aletheia:~/powermonitor` (user files only, no sudo) | ssh |
 | `make check-aletheia` | on aletheia: import the code, validate `guard.toml`, compare the installed script/unit with the repo copies | ssh |
