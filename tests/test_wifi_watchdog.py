@@ -106,9 +106,20 @@ def test_ac1_loop_reports_attempt_and_result_and_never_touches_other_devices():
     t = [0.0]
     lines, nmcli = [], []
 
-    def connect():
-        nmcli.append("connect wlan0")
-        return True, "ok"
+    class FakeNM:
+        def profiles(self):
+            return [ww.Profile("home", "HomeNet")]
+
+        def scan(self):
+            return [ww.Seen("HomeNet", 80, "1")]
+
+        def connect_device(self):
+            nmcli.append("connect wlan0")
+            return True, "ok"
+
+        def connection_up(self, name):
+            nmcli.append(f"up {name}")
+            return True, "ok"
 
     run(
         Watchdog(Settings()),
@@ -116,10 +127,12 @@ def test_ac1_loop_reports_attempt_and_result_and_never_touches_other_devices():
         mono=lambda: t[0],
         sleep=lambda d: t.__setitem__(0, t[0] + d),
         state=lambda: next(states),
-        connect=connect,
+        nm=FakeNM(),
         max_steps=8,
     )
-    assert [k for k, _ in lines] == ["WIFI_DOWN", "WIFI_RECONNECT", "WIFI_RECONNECT_RESULT", "WIFI_UP"]
+    kinds = [k for k, _ in lines]
+    assert kinds == ["WIFI_DOWN", "WIFI_RECONNECT", "WIFI_SCAN", "WIFI_RECONNECT_RESULT", "WIFI_UP"]
+    lines.remove(lines[2])
     assert lines[2][1]["ok"] == "yes" and nmcli == ["connect wlan0"]
 
 

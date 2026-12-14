@@ -1,4 +1,4 @@
-"""Wi-Fi watchdog for aletheia (issue #6 AC1).
+"""Wi-Fi watchdog for aletheia (issue #6 AC1, issue #7 scan and full round).
 
 The access point sometimes vanishes for 30-40 s (beacon loss). When it is back, it first rejects the client
 with a stale association (PREV_AUTH_NOT_VALID); wpa_supplicant reads that as a wrong key, NetworkManager asks
@@ -9,11 +9,16 @@ A plain `nmcli device connect wlan0` a little later works. This watchdog does ex
 - first reconnect after `grace_s` down (default 45 s: the AP must have dropped its stale state),
   then again every `retry_s` (default 120 s) while it stays down;
 - no attempt while NM is busy connecting by itself (states 40-90), unless that lasts longer than `busy_max_s`;
-- reconnects the *device*, so NM picks the best visible profile by priority (works at home and at the
-  production site without configuration). Never touches other devices, the firewall, or reboots.
+- before each attempt it scans and logs which known networks are visible (WIFI_SCAN); with none visible it
+  does not try; otherwise it reconnects the *device* (NM picks the best visible profile by priority) and, if
+  that fails, each visible known profile, strongest first (issue #7);
+- after `full_after_s` down (default 1 h), and then every `full_every_s` (1 h), a full round tries *all*
+  known Wi-Fi profiles by priority, visible or not (hidden networks, a scan that missed one) (issue #7).
+Never touches other devices, profiles, the firewall, or reboots.
 
 Lines go to stdout (journal) in the guard's line format: WIFI_DOWN, WIFI_RECONNECT, WIFI_RECONNECT_RESULT,
-WIFI_UP, WIFI_ABSENT, START/STOP. Decision logic (`Watchdog`) is pure; nmcli lives in the adapter below.
+WIFI_UP, WIFI_ABSENT, WIFI_SCAN, START/STOP. Decision logic (`Watchdog`, `plan`, `attempt`) is pure;
+nmcli lives in the adapters below.
 """
 
 from __future__ import annotations
@@ -41,6 +46,8 @@ class Settings:
     grace_s: float = 45.0
     retry_s: float = 120.0
     busy_max_s: float = 120.0
+    full_after_s: float = 3600.0  # down this long: the next attempt is a full round over all known profiles
+    full_every_s: float = 3600.0  # ... and again this often while it stays down
     dry_run: bool = False
 
     def problems(self) -> list[str]:
@@ -51,13 +58,21 @@ class Settings:
             out.append("check_s must be > 0")
         if self.grace_s < 0 or self.retry_s <= 0 or self.busy_max_s < 0:
             out.append("grace_s, busy_max_s must be >= 0 and retry_s > 0")
+        if self.full_after_s < 0 or self.full_every_s <= 0:
+            out.append("full_after_s must be >= 0 and full_every_s > 0")
         return out
 
 
 @dataclass
 class Step:
     events: list[tuple[str, dict]] = field(default_factory=list)
-    reconnect: bool = False  # caller runs `nmcli device connect <device>` and reports via Watchdog.result()
+    action: str | None = None  # "normal" or "full": the caller runs attempt() (also in dry run: scan only)
+    dry_run: bool = False
+
+    @property
+    def reconnect(self) -> bool:
+        """True if this step really connects (not in dry run)."""
+        return self.action is not None and not self.dry_run
 
 
 class Watchdog:
@@ -68,6 +83,7 @@ class Watchdog:
         self.down_since: float | None = None
         self.busy_since: float | None = None
         self.last_attempt: float | None = None
+        self.last_full: float | None = None
         self.attempts = 0
 
     def step(self, mono: float, state: int | None) -> Step:
@@ -95,7 +111,7 @@ class Watchdog:
                     )
                 )
             self.up = True
-            self.down_since = self.busy_since = self.last_attempt = None
+            self.down_since = self.busy_since = self.last_attempt = self.last_full = None
             self.attempts = 0
             return r
         if self.up is not False:
@@ -113,33 +129,119 @@ class Watchdog:
             return r
         if self.last_attempt is not None and mono - self.last_attempt < self.s.retry_s:
             return r
+        down_s = mono - self.down_since
+        full = down_s >= self.s.full_after_s and (
+            self.last_full is None or mono - self.last_full >= self.s.full_every_s
+        )
         self.last_attempt = mono
+        if full:
+            self.last_full = mono
         self.attempts += 1
+        r.action, r.dry_run = ("full" if full else "normal"), self.s.dry_run
         r.events.append(
             (
                 "WIFI_RECONNECT",
                 {
                     "device": self.s.device,
                     "attempt": self.attempts,
-                    "down_s": round(mono - self.down_since),
+                    "round": r.action,
+                    "down_s": round(down_s),
                     "nm_state": state,
                     "dry_run": "yes" if self.s.dry_run else "no",
                 },
             )
         )
-        r.reconnect = not self.s.dry_run
         return r
 
-    def result(self, ok: bool, detail: str) -> tuple[str, dict]:
+    def result(self, ok: bool, detail: str, via: str = "device") -> tuple[str, dict]:
         return (
             "WIFI_RECONNECT_RESULT",
             {
                 "device": self.s.device,
                 "attempt": self.attempts,
+                "via": f'"{via}"',
                 "ok": "yes" if ok else "no",
                 "detail": f'"{detail}"',
             },
         )
+
+
+# --- one attempt: scan, then connect (pure orchestration, NM access injected) ---------------------
+
+
+@dataclass
+class Profile:
+    name: str  # NM connection name
+    ssid: str
+    priority: int = 0
+
+
+@dataclass
+class Seen:
+    ssid: str
+    signal: int
+    chan: str = ""
+
+
+def _q(text: str) -> str:
+    return text.replace('"', "'")
+
+
+def plan(action: str, profiles: list[Profile], seen: list[Seen]) -> list[str]:
+    """Profile names to try with `connection up`, in order (after `device connect` in a normal round).
+
+    normal: only known profiles that the scan shows, strongest first;
+    full:   all known profiles, highest priority first, then the visible/stronger ones.
+    """
+    best = {}
+    for v in seen:
+        best[v.ssid] = max(best.get(v.ssid, -1), v.signal)
+    if action == "normal":
+        vis = [p for p in profiles if p.ssid in best]
+        return [p.name for p in sorted(vis, key=lambda p: (-best[p.ssid], -p.priority, p.name))]
+    return [p.name for p in sorted(profiles, key=lambda p: (-p.priority, -best.get(p.ssid, -1), p.name))]
+
+
+def scan_summary(profiles: list[Profile], seen: list[Seen]) -> dict:
+    """WIFI_SCAN fields: how many networks are visible, and each known profile with signal/channel or '-'."""
+    best: dict[str, Seen] = {}
+    for v in seen:
+        if v.ssid not in best or v.signal > best[v.ssid].signal:
+            best[v.ssid] = v
+    known = []
+    for p in profiles:
+        v = best.get(p.ssid)
+        known.append(f"{p.name}:{v.signal}/ch{v.chan}" if v else f"{p.name}:-")
+    return {"visible": len({v.ssid for v in seen if v.ssid}), "known": f'"{_q(",".join(known))}"'}
+
+
+def attempt(wd: Watchdog, action: str, nm) -> list[tuple[str, dict]]:
+    """Run one reconnect attempt; return the log events. `nm` offers profiles(), scan(), connect_device()
+    and connection_up(name), each connect returning (ok, detail). In dry run: scan and log only."""
+    profiles, seen = nm.profiles(), nm.scan()
+    out = [("WIFI_SCAN", {"device": wd.s.device, **scan_summary(profiles, seen)})]
+    order = plan(action, profiles, seen)
+    if wd.s.dry_run:
+        would = (["device"] if action == "normal" and order else []) + order
+        detail = "dry run, would try: " + (", ".join(would) or "nothing (no known network visible)")
+        out.append(wd.result(False, _q(detail), via="-"))
+        return out
+    if action == "normal":
+        if not order:
+            out.append(wd.result(False, "no known network visible", via="-"))
+            return out
+        ok, detail = nm.connect_device()
+        out.append(wd.result(ok, detail, via="device"))
+        if ok:
+            return out
+    if not order:
+        out.append(wd.result(False, "no Wi-Fi profiles known to NetworkManager", via="-"))
+    for name in order:
+        ok, detail = nm.connection_up(name)
+        out.append(wd.result(ok, detail, via=_q(name)))
+        if ok:
+            break
+    return out
 
 
 # --- adapter (nmcli) -----------------------------------------------------------------------------
@@ -178,6 +280,104 @@ def clean(text: str) -> str:
     return " ".join(text.split()).replace('"', "'")[:160]
 
 
+def _terse_split(line: str) -> list[str]:
+    """Split an `nmcli -t` line at ':'; nmcli escapes ':' and '\\' in values with a backslash."""
+    fields, cur, esc = [], "", False
+    for c in line:
+        if esc:
+            cur, esc = cur + c, False
+        elif c == "\\":
+            esc = True
+        elif c == ":":
+            fields.append(cur)
+            cur = ""
+        else:
+            cur += c
+    fields.append(cur)
+    return fields
+
+
+def _nmcli(argv: list[str], run, timeout: float) -> subprocess.CompletedProcess | None:
+    try:
+        return run(["nmcli", *argv], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def wifi_profiles(run=subprocess.run) -> list[Profile]:
+    """Known Wi-Fi profiles (NM connections of type 802-11-wireless) with SSID and autoconnect priority."""
+    res = _nmcli(["-t", "-f", "NAME,TYPE", "connection", "show"], run, 15)
+    if res is None or res.returncode != 0:
+        return []
+    out = []
+    for line in res.stdout.splitlines():
+        f = _terse_split(line)
+        if len(f) != 2 or f[1] != "802-11-wireless":
+            continue
+        det = _nmcli(
+            ["-g", "802-11-wireless.ssid,connection.autoconnect-priority", "connection", "show", "id", f[0]],
+            run,
+            15,
+        )
+        lines = det.stdout.splitlines() if det is not None and det.returncode == 0 else []
+        ssid = ":".join(_terse_split(lines[0])) if lines else f[0]  # undo -g's escaping of ':' and '\\'
+
+        try:
+            prio = int(lines[1]) if len(lines) > 1 else 0
+        except ValueError:
+            prio = 0
+        out.append(Profile(f[0], ssid, prio))
+    return out
+
+
+def scan(device: str, run=subprocess.run) -> list[Seen]:
+    """Fresh scan (`--rescan yes` waits for it); [] if it fails."""
+    res = _nmcli(
+        ["-t", "-f", "SSID,SIGNAL,CHAN", "device", "wifi", "list", "ifname", device, "--rescan", "yes"],
+        run,
+        45,
+    )
+    if res is None or res.returncode != 0:
+        return []
+    out = []
+    for line in res.stdout.splitlines():
+        f = _terse_split(line)
+        if len(f) != 3 or not f[0]:
+            continue
+        try:
+            out.append(Seen(f[0], int(f[1]), f[2]))
+        except ValueError:
+            continue
+    return out
+
+
+def connection_up(name: str, device: str, run=subprocess.run) -> tuple[bool, str]:
+    """`nmcli --wait 60 connection up id <name> ifname <device>`: one named profile on this device only."""
+    res = _nmcli(["--wait", "60", "connection", "up", "id", name, "ifname", device], run, 75)
+    if res is None:
+        return False, "nmcli did not answer"
+    return res.returncode == 0, clean(res.stdout + res.stderr)
+
+
+class NM:
+    """The real NetworkManager adapter for attempt()."""
+
+    def __init__(self, device: str, run=subprocess.run):
+        self.device, self.run = device, run
+
+    def profiles(self):
+        return wifi_profiles(self.run)
+
+    def scan(self):
+        return scan(self.device, self.run)
+
+    def connect_device(self):
+        return reconnect(self.device, self.run)
+
+    def connection_up(self, name):
+        return connection_up(name, self.device, self.run)
+
+
 def reconnect(device: str, run=subprocess.run) -> tuple[bool, str]:
     """`nmcli --wait 60 device connect <device>`: NM activates the best available profile for it."""
     try:
@@ -196,18 +396,19 @@ def run(
     mono=time.monotonic,
     sleep=time.sleep,
     state=None,
-    connect=None,
+    nm=None,
     max_steps: int | None = None,
 ) -> None:
     state = state or (lambda: read_state(wd.s.device))
-    connect = connect or (lambda: reconnect(wd.s.device))
+    nm = nm or NM(wd.s.device)
     n = 0
     while max_steps is None or n < max_steps:
         r = wd.step(mono(), state())
         for kind, kv in r.events:
             emit(kind, kv)
-        if r.reconnect:
-            emit(*wd.result(*connect()))
+        if r.action:
+            for kind, kv in attempt(wd, r.action, nm):
+                emit(kind, kv)
         n += 1
         sleep(wd.s.check_s)
 
@@ -221,9 +422,13 @@ def main(argv=None) -> int:
     ap.add_argument("--grace-s", type=float, default=Settings.grace_s)
     ap.add_argument("--retry-s", type=float, default=Settings.retry_s)
     ap.add_argument("--busy-max-s", type=float, default=Settings.busy_max_s)
-    ap.add_argument("--dry-run", action="store_true", help="log WIFI_RECONNECT but do not run nmcli connect")
+    ap.add_argument("--full-after-s", type=float, default=Settings.full_after_s)
+    ap.add_argument("--full-every-s", type=float, default=Settings.full_every_s)
+    ap.add_argument("--dry-run", action="store_true", help="scan and log, but never connect")
     a = ap.parse_args(argv)
-    s = Settings(a.device, a.check_s, a.grace_s, a.retry_s, a.busy_max_s, a.dry_run)
+    s = Settings(
+        a.device, a.check_s, a.grace_s, a.retry_s, a.busy_max_s, a.full_after_s, a.full_every_s, a.dry_run
+    )
     if s.problems():
         print("invalid settings: " + "; ".join(s.problems()), file=sys.stderr)
         return 2
@@ -239,6 +444,7 @@ def main(argv=None) -> int:
             "device": s.device,
             "grace_s": s.grace_s,
             "retry_s": s.retry_s,
+            "full_after_s": s.full_after_s,
             "dry_run": "yes" if s.dry_run else "no",
         },
     )
