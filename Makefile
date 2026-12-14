@@ -5,7 +5,7 @@
 #   make deploy          copy src/ bin/ deploy/aletheia/ to aletheia:~/powermonitor (rsync, no sudo)
 #   make check-aletheia  on aletheia: import + validate the guard config with its Python, and compare
 #                        the installed /usr/local/bin/undervolt-guard.sh and unit with the repo copies
-#   make restart         restart undervolt-guard.service (needs the sudoers rule, see docs/DEVELOPMENT.md)
+#   make restart         restart undervolt-guard.service and wifi-watchdog.service (sudoers rules, docs/DEVELOPMENT.md)
 #   make status          service status, alive file and the last lines of today's log
 #   make status-now      ask the guard for a STATUS line now (SIGUSR1; needs the sudoers rule)
 #   make ci              test + deploy + check-aletheia + restart (what CI runs on main)
@@ -45,10 +45,11 @@ deploy:
 	@echo "deployed to $(ALETHEIA):$(DEPLOY_DIR)"
 
 check-aletheia:
-	$(SSH) $(ALETHEIA) '$(REMOTE_PY) -c "import powermonitor.guard_service, powermonitor.probe, powermonitor.analyze; print(\"imports ok\")"'
+	$(SSH) $(ALETHEIA) '$(REMOTE_PY) -c "import powermonitor.guard_service, powermonitor.wifi_watchdog, powermonitor.probe, powermonitor.analyze; print(\"imports ok\")"'
 	$(SSH) $(ALETHEIA) '$(REMOTE_PY) -m powermonitor.guard_service --config deploy/aletheia/guard.toml --check-config'
 	@$(SSH) $(ALETHEIA) 'cd $(DEPLOY_DIR)/deploy/aletheia && \
-	  for p in undervolt-guard.sh:/usr/local/bin/undervolt-guard.sh undervolt-guard.service:/etc/systemd/system/undervolt-guard.service; do \
+	  for p in undervolt-guard.sh:/usr/local/bin/undervolt-guard.sh undervolt-guard.service:/etc/systemd/system/undervolt-guard.service \
+	           wifi-watchdog.sh:/usr/local/bin/wifi-watchdog.sh wifi-watchdog.service:/etc/systemd/system/wifi-watchdog.service; do \
 	    if cmp -s "$${p%%:*}" "$${p#*:}"; then echo "installed = repo copy: $${p#*:}"; \
 	    else echo "::warning::$${p#*:} differs from the repo copy (USER ACTION: install it, see docs/DEVELOPMENT.md)"; fi; \
 	  done'
@@ -56,6 +57,8 @@ check-aletheia:
 restart:
 	@$(SSH) $(ALETHEIA) 'sudo -n systemctl restart undervolt-guard.service' && echo "undervolt-guard restarted" || \
 	  echo "::warning::could not restart undervolt-guard.service (no sudoers rule yet?); restart it by hand"
+	@$(SSH) $(ALETHEIA) 'sudo -n systemctl restart wifi-watchdog.service' && echo "wifi-watchdog restarted" || \
+	  echo "::warning::could not restart wifi-watchdog.service (not installed or no sudoers rule yet, see docs/DEVELOPMENT.md)"
 
 status:
 	@$(SSH) $(ALETHEIA) 'systemctl status --no-pager undervolt-guard.service | head -5; \

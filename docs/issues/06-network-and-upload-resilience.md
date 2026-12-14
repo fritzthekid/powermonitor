@@ -146,6 +146,12 @@ different access point anyway.
 - `connection.auth-retries = -1` (NM default, 3) does not help: without an agent NM fails immediately.
 - A later attempt works: the owner's `nmcli device connect wlan0` (~18:10) connected at once.
 
+**Drop 2026-12-14 06:48 without a channel switch.** `CTRL-EVENT-BEACON-LOSS` 06:48:54, re-auth timed out,
+06:49:31 `deauthenticated ... PREV_AUTH_NOT_VALID`, `no-secrets`, NM gave up; both attempts on channel 1 (2412 MHz).
+So a channel switch is one trigger, not the only one: the AP also vanishes for 30-40 s on the same channel (radio
+restart?). A fixed channel on the AP may not be enough; the watchdog (AC1) is needed either way. The periodic STATUS
+(AC5) worked meanwhile: 2026-12-14 00:17:57 and 06:17:57, `upload=ok`.
+
 ## Acceptance criteria (draft)
 
 1. A Wi-Fi watchdog (separate systemd unit, pure decision logic tested with injected time and states) runs
@@ -156,6 +162,14 @@ different access point anyway.
    profile by priority (home: `ubnt.Box` and a fallback AP; production site: its own profile) instead of a fixed
    profile name; wait 30–60 s after the drop before the first reconnect, so the AP has dropped its stale state
    (`PREV_AUTH_NOT_VALID`, see the 17:52 detail).
+   **Done in code 2026-12-14:** `src/powermonitor/wifi_watchdog.py` (pure `Watchdog` + nmcli adapter),
+   `deploy/aletheia/wifi-watchdog.{sh,service}`; down = NM state != 100, absent (< 30, stick missing) never acted
+   on; first `nmcli --wait 60 device connect wlan0` after `grace_s` 45 s down, then every `retry_s` 120 s; no
+   attempt while NM is connecting by itself (40-90) for up to `busy_max_s` 120 s; journal lines `WIFI_DOWN`,
+   `WIFI_RECONNECT`, `WIFI_RECONNECT_RESULT ok=yes|no detail="..."`, `WIFI_UP down_s=... attempts=...`,
+   `WIFI_ABSENT`. Tests `test_ac1_*` in `tests/test_wifi_watchdog.py`. Dry run on aletheia 2026-12-14 11:17 (Wi-Fi
+   down since 06:49, shortened times): `WIFI_DOWN nm_state=30`, `WIFI_RECONNECT attempt=1 ... dry_run=yes`.
+   Install: `docs/DEVELOPMENT.md` USER ACTION 5. Not yet verified: a real reconnect by the installed unit.
 2. The guard writes every **change** of upload error (kind and detail, e.g. HTTP 423 → DNS error) to the journal,
    plus a reminder while it persists (e.g. hourly), and `STATUS` shows the upload state (`upload=ok` or
    `upload=failing since=... last_error=...`). (Telling the streaks of different processes apart needs no code:

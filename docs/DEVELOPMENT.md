@@ -102,5 +102,21 @@ ssh -t aletheia 'echo "eduard ALL=(root) NOPASSWD: /usr/bin/systemctl restart un
    The file may also hold two lines, login name then app password, as Nextcloud shows them.
 5. Check: `make status` shows `START ... cloud=on`; in Nextcloud, `voltage-log/` has today's file.
 
+## USER ACTION 5: Wi-Fi watchdog (issue #6 AC1)
+
+After CI has deployed it (merge to `main`), install the wrapper and the unit once, enable it, and allow CI to
+restart it (same sudoers file as the guard):
+```
+ssh -t aletheia 'cd powermonitor/deploy/aletheia &&
+  sudo install -m 755 wifi-watchdog.sh /usr/local/bin/ &&
+  sudo install -m 644 wifi-watchdog.service /etc/systemd/system/ &&
+  sudo systemctl daemon-reload && sudo systemctl enable --now wifi-watchdog.service &&
+  echo "eduard ALL=(root) NOPASSWD: /usr/bin/systemctl restart wifi-watchdog.service" |
+    sudo tee -a /etc/sudoers.d/powermonitor-guard >/dev/null && sudo visudo -cf /etc/sudoers.d/powermonitor-guard'
+```
+Check: `journalctl -u wifi-watchdog -f` shows `START device=wlan0 ...`; when Wi-Fi is down: `WIFI_DOWN`, after 45 s
+`WIFI_RECONNECT`, `WIFI_RECONNECT_RESULT ok=yes`, `WIFI_UP down_s=...`. `make check-aletheia` warns until installed.
+Undo: `sudo systemctl disable --now wifi-watchdog.service`.
+
 The guard, `ups-probe` and the old `ups_hat_log.py` may run at the same time. They all write the same calibration
 values to the INA219, so they don't disturb each other.

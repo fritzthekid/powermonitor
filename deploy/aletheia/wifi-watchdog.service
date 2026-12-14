@@ -1,0 +1,16 @@
+[Unit]
+Description=powermonitor Wi-Fi watchdog: reconnect wlan0 when NetworkManager gave up
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+# Install once (USER ACTION): sudo install -m 644 deploy/aletheia/wifi-watchdog.service /etc/systemd/system/
+# Runs as root: `nmcli device connect` needs it. Independent of undervolt-guard.service.
+ExecStart=/usr/local/bin/wifi-watchdog.sh
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
