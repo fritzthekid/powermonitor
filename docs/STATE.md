@@ -35,10 +35,10 @@ The BLE chain (Nano -> tiwaz) was built first, as a powerbank-based experiment. 
   `/usr/local/bin/wlan-guard.sh` (driver reload, cf. issue 04). sudo needs a password; `eduard` is in group `i2c`.
 - Tuning done: cloud-init disabled (`/etc/cloud/cloud-init.disabled`), swap off (`Mechanism=none` in
   `/etc/rpi/swap.conf`), persistent journal. Boot takes ~2 min (NetworkManager ~33–40 s).
-- Wi-Fi: Edimax EW-7811Un USB stick (RTL8188CUS, driver `rtl8192cu`), SSID `ubnt.Box`, power save off,
-  unlimited autoconnect retries. **Known problem:** the stick/driver hangs from time to time (`Connection to AP lost`,
-  roaming to a second AP times out, scans return nothing). `modprobe -r rtl8192cu && modprobe rtl8192cu` fixes it.
-  Not caused by supply voltage (`get_throttled` stayed `0x0`).
+- Wi-Fi: since 2026-12 a USB stick with RTL8188EUS (driver `rtl8xxxu`; before: Edimax EW-7811Un, `rtl8192cu`),
+  SSID `ubnt.Box`, power save off. **Known problem:** after a short beacon loss NetworkManager blocks the profile
+  (`no-secrets`) and Wi-Fi stays down (issue #6). **`wifi-watchdog.service` reconnects it after ~45–75 s**, see
+  `docs/WIFI-WATCHDOG.md`. Not caused by supply voltage (`get_throttled` stayed `0x0`).
 - A cosmetic warning `sudo: unable to resolve host aletheia` may still appear (needs `127.0.1.1 aletheia` in `/etc/hosts`).
 - I²C: must be enabled (`raspi-config nonint do_i2c 0`), packages `python3-smbus i2c-tools`.
 

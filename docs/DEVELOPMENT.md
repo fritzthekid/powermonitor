@@ -105,6 +105,8 @@ ssh -t aletheia 'echo "eduard ALL=(root) NOPASSWD: /usr/bin/systemctl restart un
 
 ## USER ACTION 5: Wi-Fi watchdog (issue #6 AC1)
 
+What it does and how to operate it: `docs/WIFI-WATCHDOG.md`.
+
 After CI has deployed it (merge to `main`), install the wrapper and the unit once, enable it, and allow CI to
 restart it (same sudoers file as the guard):
 ```

@@ -10,6 +10,7 @@ Start with `CLAUDE.md`, then `docs/STATE.md`, `docs/UPS-HAT-REFERENCE.md` and `d
 | `tiwaz/` | BLE outage logger `powermonitor_ble.py`, its 25 tests, systemd unit (runs on tiwaz) |
 | `nano/powermonitor/` | Nano 33 BLE sketch (parked, see `docs/issues/parked-ble-watcher-integration.md`) |
 | `docs/` | state, vendor reference, issues |
+| `docs/WIFI-WATCHDOG.md` | aletheia's Wi-Fi watchdog: what it does, log lines, how to operate it |
 
 The project was called "netzwaechter" until 2026-12-10.
 `vendor/waveshare/INA219.py`, the unmodified vendor script, still has to be copied in from aletheia (issue 01).

@@ -1,0 +1,97 @@
+# Wi-Fi watchdog (aletheia)
+
+`wifi-watchdog.service` brings aletheia's Wi-Fi back by itself after NetworkManager has given up on it.
+Introduced with issue #6 (AC1); the analysis behind it is in `docs/issues/06-network-and-upload-resilience.md`.
+
+## Why it is needed
+
+From time to time the access point is not seen for 30–40 s (beacon loss). When it comes back, it first rejects
+aletheia's stale association. wpa_supplicant reads that as a wrong password, NetworkManager asks for a new one,
+finds nobody to ask on a headless Pi (`no-secrets`) and blocks the profile **for good**. Without help, Wi-Fi stays
+down until someone runs `nmcli device connect wlan0`, which works at once. The watchdog runs that command for you.
+
+## How it works
+
+Every **30 s** it reads the NetworkManager state of `wlan0` (`nmcli -t -f GENERAL.STATE device show wlan0`):
+
+| NM state | Meaning | Watchdog does |
+|---|---|---|
+| 100 | connected | nothing; if it was down before: logs `WIFI_UP` |
+| 30–39 | disconnected / NM gave up | logs `WIFI_DOWN`; reconnects once it has been down for **45 s**, then every **120 s** |
+| 40–99 | NM is connecting by itself | waits, up to **120 s**; if NM is still busy after that, reconnects as above |
+| < 30 or device missing | stick unplugged, radio off, driver gone | logs `WIFI_ABSENT` once, does nothing |
+
+- **Reconnect** = `nmcli --wait 60 device connect wlan0`. It connects the *device*, not one named profile, so
+  NetworkManager picks the best visible profile by priority (home or elsewhere, no configuration needed).
+- **The 45 s wait** gives the access point time to forget the stale association; an immediate retry would be
+  rejected the same way.
+- So a drop is repaired after about **45–75 s** (the first check at least 45 s after the drop).
+
+A real case (2026-12-14, Wi-Fi had been down for hours before the watchdog was installed):
+
+```
+12:12:42 START device=wlan0 grace_s=45 retry_s=120 dry_run=no
+12:12:44 WIFI_DOWN device=wlan0 nm_state=30
+12:13:37 WIFI_RECONNECT device=wlan0 attempt=1 down_s=53 nm_state=30 dry_run=no
+12:13:40 WIFI_RECONNECT_RESULT device=wlan0 attempt=1 ok=yes detail="Device 'wlan0' successfully activated ..."
+12:13:50 WIFI_UP device=wlan0 down_s=66 attempts=1
+```
+
+## Log lines
+
+Lines go to the **systemd journal only** (not to `/var/log/powermonitor/` and not to the cloud), in the guard's
+format `YYYY-MM-DD HH:MM:SS KIND key=value ... time_synced=yes|no`.
+
+| Kind | When | Fields |
+|---|---|---|
+| `START` / `STOP` | service start / stop | `device`, `grace_s`, `retry_s`, `dry_run` |
+| `WIFI_DOWN` | first check that finds the device not connected | `nm_state` |
+| `WIFI_RECONNECT` | before each reconnect | `attempt`, `down_s`, `nm_state`, `dry_run` |
+| `WIFI_RECONNECT_RESULT` | after each reconnect | `attempt`, `ok=yes/no`, `detail` (nmcli's answer) |
+| `WIFI_UP` | connected again after a drop | `down_s`, `attempts` |
+| `WIFI_ABSENT` | device missing or unavailable (once) | `nm_state` (`none` = no device) |
+
+## What it never does
+
+No reboot, no driver reload, no change to NetworkManager profiles, firewall or other interfaces. It only asks
+NetworkManager to connect `wlan0`. A stick that has disappeared (`WIFI_ABSENT`) is left alone.
+
+## Operating it
+
+On aletheia:
+
+```
+systemctl status wifi-watchdog                    # running?
+journalctl -u wifi-watchdog -n 20                 # recent lines
+journalctl -u wifi-watchdog --since today | grep -E 'WIFI_(DOWN|UP)'   # today's drops and recoveries
+sudo systemctl disable --now wifi-watchdog        # switch it off
+```
+
+- Installed once by hand: `docs/DEVELOPMENT.md`, USER ACTION 5. After that, CI deploys the code and restarts the
+  service on every push to `main`; `make check-aletheia` warns if the installed wrapper or unit differ from the repo.
+- Starts at boot, after NetworkManager. `Restart=always`: if it crashes, systemd restarts it after 10 s.
+- Runs as root (`nmcli device connect` needs it), with `Nice=10`. Cost: one short `nmcli` call every 30 s.
+
+### Settings
+
+Command-line options, defaults in brackets: `--device` (wlan0), `--check-s` (30), `--grace-s` (45),
+`--retry-s` (120), `--busy-max-s` (120), `--dry-run` (logs `WIFI_RECONNECT` but does not connect).
+The unit uses the defaults. To change one on aletheia, add a drop-in with `sudo systemctl edit wifi-watchdog`:
+
+```
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/wifi-watchdog.sh --retry-s 300
+```
+
+To watch the logic without touching Wi-Fi, run it by hand:
+`/usr/local/bin/wifi-watchdog.sh --dry-run --grace-s 5 --check-s 5` (no sudo needed; stop with Ctrl-C).
+
+## Files
+
+| File | Role |
+|---|---|
+| `src/powermonitor/wifi_watchdog.py` | logic (`Watchdog`, pure, tested) and the nmcli adapter |
+| `deploy/aletheia/wifi-watchdog.sh` | wrapper → `/usr/local/bin/`, runs the module from `~/powermonitor` |
+| `deploy/aletheia/wifi-watchdog.service` | systemd unit → `/etc/systemd/system/` |
+| `tests/test_wifi_watchdog.py` | tests `test_ac1_*` |
