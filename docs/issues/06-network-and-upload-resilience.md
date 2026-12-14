@@ -1,6 +1,6 @@
 # 06 — Wi-Fi that recovers by itself, and upload errors that are visible
 
-GitHub: #6. Draft 2026-12-12, to be worked on next. Builds on issue 04 (Wi-Fi recovery, partly superseded) and issue #5 (cloud log).
+GitHub: #6. Draft 2026-12-12. **Closed 2026-12-14:** all five acceptance criteria done and verified on aletheia. Builds on issue 04 (Wi-Fi recovery, partly superseded) and issue #5 (cloud log).
 
 ## Goal
 
