@@ -53,4 +53,22 @@ The scan listed only one access point: the second one with the same SSID is only
 to the weak AP). The scan matches by SSID, so at a spot where only the other access point is visible it shows the
 profile as visible, but neither `device connect` nor the full round can use that access point. Before the move,
 either remove the binding or add a second profile bound to the other access point (USER ACTION).
-**Not yet verified:** a real drop handled by the new rounds.
+
+**Real drops, 2026-12-14/15 (aletheia moved to the basement, where a second network with its own profile is in
+range):** the scan and the normal rounds ran on two real outages (23:48–00:27, 00:48–01:18; up to 14 attempts).
+`WIFI_SCAN` listed the right networks with signal and channel, every visible known profile was tried, each with a
+clear error: the home profile "network could not be found" (bound to the upstairs access point, see the caveat
+above), the basement profile "Passwords or encryption keys are required". The latter was **not the watchdog's
+fault**: the owner had set that profile up by hand and its password was missing or wrong at the time. After the owner
+fixed the profile (01:30), NetworkManager connected to it by itself at 02:27 within 30 s (`WIFI_UP down_s=30
+attempts=0`); same address as before, so ssh and CI still reach aletheia.
+
+Findings:
+- **A wrong password and an access point glitch look the same.** nmcli/NM report "Passwords or encryption keys are
+  required" (`no-secrets`) both when the stored key is wrong and when the AP rejects a stale association (issue #6).
+  The watchdog cannot tell them apart and keeps retrying: right for the glitch; for a wrong key it only produces
+  failed attempts, but they are visible (`via="<profile>" ok=no detail="Passwords or encryption keys ..."`).
+- **Test a new profile once, in range:** `sudo nmcli connection up <profile>` shows at once whether its password is
+  right, instead of at the next drop.
+
+**Not yet verified:** a real full round (no outage has lasted an hour since the new version runs).
