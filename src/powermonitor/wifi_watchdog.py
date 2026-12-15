@@ -403,7 +403,7 @@ def run(
     hio=None,
 ) -> None:
     """The loop. With `health` (issue #8) it also checks a connected link; `hio` offers bcast(), ping(),
-    diagnose() and profile() (default: wifi_health.HealthIO)."""
+    wired(), diagnose() and profile() (default: wifi_health.HealthIO)."""
     state = state or (lambda: read_state(wd.s.device))
     nm = nm or NM(wd.s.device)
     if health is not None and hio is None:
@@ -425,6 +425,8 @@ def run(
 
 def check_health(wd: Watchdog, health: wh.Health, hio, nm, emit, t: float, connected: bool, mono) -> None:
     """One health step: count broadcasts, ping when due, log findings and WIFI_DIAG, re-activate if asked."""
+    for kind, kv in health.wired(hio.wired()):
+        emit(kind, kv)
     ping_ok = hio.ping() if health.ping_due(t, connected) else None
     bcast = hio.bcast()
     if bcast is None and not getattr(health, "bcast_unknown_logged", False):

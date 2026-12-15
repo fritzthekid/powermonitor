@@ -183,9 +183,13 @@ def test_ac3_diagnose_collects_everything_and_survives_missing_tools(tmp_path):
 
 
 class FakeIO:
-    def __init__(self, bcasts, ping=True, profile="home"):
+    def __init__(self, bcasts, ping=True, profile="home", wired=None):
         self.bcasts, self.ping_ok, self.prof = list(bcasts), ping, profile
         self.pings = 0
+        self.wired_links = list(wired or [])  # per step; empty = no wired link
+
+    def wired(self):
+        return self.wired_links.pop(0) if self.wired_links else None
 
     def bcast(self):
         return self.bcasts.pop(0) if self.bcasts else 0
@@ -335,3 +339,68 @@ def test_ac6_no_command_in_the_module_touches_other_interfaces_firewall_or_reboo
 def test_ac5_a_counter_that_cannot_count_is_logged_once_and_never_read_as_deaf():
     lines, nm = loop(FakeIO([None] * 20), 15)
     assert [k for k, _ in lines] == ["WIFI_BCAST_UNKNOWN"] and nm.calls == []
+
+
+# AC7: no router ping while another wired interface has a link (replies may arrive on the cable) ------------
+
+
+def test_ac7_wired_link_skips_the_ping_logged_once_and_resumed():
+    h = Health(HealthSettings())
+    assert h.wired(None) == []
+    assert h.wired("cable0") == [
+        ("WIFI_PING_SKIPPED", {"device": "wlan0", "wired": "cable0", "reason": "wired_link"})
+    ]
+    assert h.wired("cable0") == [] and not h.ping_due(0, True)
+    assert h.wired(None) == [("WIFI_PING_RESUMED", {"device": "wlan0", "wired": "cable0"})]
+    assert h.ping_due(0, True)
+
+
+def test_ac7_failures_before_the_cable_came_up_do_not_count():
+    h = Health(HealthSettings(diag_every_s=0))
+    h.step(0, True, 1, False)
+    h.step(120, True, 1, False)
+    h.wired("cable0")
+    h.wired(None)
+    r = h.step(240, True, 1, False)
+    assert r.events == []  # only one failure counted since, not three
+
+
+def test_ac7_loop_never_pings_or_reconnects_for_traffic_while_the_cable_has_a_link():
+    io = FakeIO([2] * 20, ping=False, wired=["cable0"] * 20)
+    lines, nm = loop(io, 20)
+    assert [k for k, _ in lines] == ["WIFI_PING_SKIPPED"] and io.pings == 0 and nm.calls == []
+
+
+def test_ac7_loop_resumes_pinging_when_the_cable_is_gone():
+    io = FakeIO([2] * 20, ping=True, wired=["cable0"] * 3)
+    lines, _ = loop(io, 10)
+    assert [k for k, _ in lines] == ["WIFI_PING_SKIPPED", "WIFI_PING_RESUMED"] and io.pings >= 1
+
+
+def _iface(root, name, carrier=None, wireless=False, physical=True):
+    d = root / name
+    d.mkdir()
+    if carrier is not None:
+        (d / "carrier").write_text(f"{carrier}\n")
+    if wireless:
+        (d / "wireless").mkdir()
+    if physical:
+        (d / "device").mkdir()
+
+
+def test_ac7_finds_a_physical_wired_link_and_ignores_wifi_loopback_virtual_and_down(tmp_path):
+    _iface(tmp_path, "lo", 1, physical=False)
+    _iface(tmp_path, "wlan0", 1, wireless=True)
+    _iface(tmp_path, "wlan1", 1, wireless=True)
+    _iface(tmp_path, "veth0", 1, physical=False)
+    _iface(tmp_path, "cable0", 0)
+    assert wh.other_wired_link("wlan0", root=tmp_path) is None
+    (tmp_path / "cable0" / "carrier").write_text("1\n")
+    assert wh.other_wired_link("wlan0", root=tmp_path) == "cable0"
+    assert wh.other_wired_link("wlan0", root=tmp_path / "missing") is None
+
+
+def test_ac7_diagnose_says_skipped_and_does_not_ping(tmp_path):
+    r = Runner({"route show default": (0, "default via 192.168.7.1\n"), "ping": (0, "")})
+    d = wh.diagnose("wlan0", run=r, now=lambda: 0.0, proc=tmp_path / "missing", skip_ping=True)
+    assert d["ping"] == "skipped" and not any("ping" in c for c in r.calls)

@@ -65,7 +65,9 @@ connected the watchdog also checks:
 
 - **Broadcast reception:** it counts broadcast/multicast frames arriving on `wlan0` (passive, a kernel filter on a
   raw socket; needs root). In a home LAN some arrive every few seconds. **None for 5 min** → `WIFI_DEAF`.
-- **Router ping** over `wlan0` every **2 min**; **3 failures in a row** → `WIFI_NO_TRAFFIC`.
+- **Router ping** over `wlan0` every **2 min**; **3 failures in a row** → `WIFI_NO_TRAFFIC`. Skipped while a
+  cable (another wired interface) has a link: the router may then answer over the cable, and the ping would fail
+  although Wi-Fi is fine (`WIFI_PING_SKIPPED` / `WIFI_PING_RESUMED`, `ping=skipped` in `WIFI_DIAG`).
 
 On a finding it writes one `WIFI_DIAG` line, then **re-activates the current profile once** (`WIFI_RECONNECT
 round=deaf|no_traffic`, `nmcli connection up id <profile> ifname wlan0`). If the link is still deaf, the next
@@ -97,6 +99,7 @@ format `YYYY-MM-DD HH:MM:SS KIND key=value ... time_synced=yes|no`.
 | `WIFI_DEAF` | connected, but no broadcast for 5 min | `silent_s` |
 | `WIFI_HEARING` | broadcasts arrive again after `WIFI_DEAF` | `silent_s` |
 | `WIFI_NO_TRAFFIC` / `WIFI_TRAFFIC_OK` | 3 router pings over `wlan0` failed / work again | `failed_pings` |
+| `WIFI_PING_SKIPPED` / `WIFI_PING_RESUMED` | a cable got / lost its link: router ping paused / back | `wired`, `reason` |
 | `WIFI_DIAG` | on a finding, and every 10 min in the test phase | see above |
 | `WIFI_BCAST_UNKNOWN` | broadcasts cannot be counted (not root); logged once, never read as deaf | `detail` |
 

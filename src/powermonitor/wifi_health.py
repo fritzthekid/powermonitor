@@ -9,6 +9,9 @@ Two checks, only while the device is connected:
 - broadcast reception: broadcast/multicast frames arriving on the device are counted (AF_PACKET socket with a
   kernel filter, passive); none for `deaf_after_s` -> WIFI_DEAF;
 - router ping over the device every `ping_every_s`; `ping_fail_n` failures in a row -> WIFI_NO_TRAFFIC.
+  Skipped while another wired interface has a link (WIFI_PING_SKIPPED / WIFI_PING_RESUMED): the host then
+  answers ARP for its Wi-Fi address on the cable too, the router may send the replies there, and a ping bound
+  to the Wi-Fi device fails although the link is fine (seen 2026-12-15).
 On a finding: one WIFI_DIAG line (signal, rate, channel, counters, time since the last group rekey, ...),
 then (deaf_action = reconnect) one re-activation of the current profile. `diag_every_s` adds a periodic
 WIFI_DIAG for comparison with the healthy state.
@@ -68,10 +71,25 @@ class Health:
         self.no_traffic = False
         self.last_ping: float | None = None
         self.last_diag: float | None = None
+        self.wired_if: str | None = None  # another wired interface with a link: no router ping meanwhile
+
+    def wired(self, other: str | None) -> list[tuple[str, dict]]:
+        """Note whether another wired interface has a link; events when that changes. Failures counted
+        before it came up do not count afterwards (they may have been answered on the cable)."""
+        if other == self.wired_if:
+            return []
+        before, self.wired_if = self.wired_if, other
+        if other is None:
+            return [("WIFI_PING_RESUMED", {"device": self.device, "wired": before})]
+        self.fails = 0
+        if before is not None:
+            return []  # one wired link replaced by another: still skipped
+        return [("WIFI_PING_SKIPPED", {"device": self.device, "wired": other, "reason": "wired_link"})]
 
     def ping_due(self, mono: float, connected: bool) -> bool:
         return (
             connected
+            and self.wired_if is None
             and self.s.ping_every_s > 0
             and (self.last_ping is None or mono - self.last_ping >= self.s.ping_every_s)
         )
@@ -309,7 +327,29 @@ def _sys_counters(device: str, root=Path("/sys/class/net")) -> dict:
     return out
 
 
-def diagnose(device: str, run=subprocess.run, now=time.time, proc=Path("/proc/net/wireless")) -> dict:
+def other_wired_link(device: str, root=Path("/sys/class/net")) -> str | None:
+    """The first physical, non-wireless interface other than `device` whose carrier is up, else None."""
+    try:
+        names = sorted(x.name for x in root.iterdir())
+    except OSError:
+        return None
+    for name in names:
+        d = root / name
+        if name in (device, "lo") or (d / "wireless").exists() or (d / "phy80211").exists():
+            continue
+        if not (d / "device").exists():  # virtual (bridge, veth, tun, ...)
+            continue
+        try:
+            if (d / "carrier").read_text().strip() == "1":
+                return name
+        except OSError:
+            continue
+    return None
+
+
+def diagnose(
+    device: str, run=subprocess.run, now=time.time, proc=Path("/proc/net/wireless"), skip_ping=False
+) -> dict:
     """WIFI_DIAG fields from the system (without the ones from the logic)."""
     out: dict = {}
     res = _cmd(["nmcli", "-t", "-g", "GENERAL.CONNECTION", "device", "show", device], run, 15)
@@ -344,8 +384,11 @@ def diagnose(device: str, run=subprocess.run, now=time.time, proc=Path("/proc/ne
     out["rekey_ago_s"] = (
         parse_rekey_age(res.stdout, now()) if res is not None and res.returncode == 0 else "-"
     )
-    ok = ping_gateway(device, run)
-    out["ping"] = "-" if ok is None else ("ok" if ok else "fail")
+    if skip_ping:
+        out["ping"] = "skipped"
+    else:
+        ok = ping_gateway(device, run)
+        out["ping"] = "-" if ok is None else ("ok" if ok else "fail")
     out.update(_sys_counters(device))
     return out
 
@@ -370,8 +413,11 @@ class HealthIO:
     def ping(self) -> bool | None:
         return ping_gateway(self.device, self.run)
 
+    def wired(self) -> str | None:
+        return other_wired_link(self.device)
+
     def diagnose(self) -> dict:
-        return diagnose(self.device, self.run)
+        return diagnose(self.device, self.run, skip_ping=self.wired() is not None)
 
     def profile(self) -> str | None:
         return current_profile(self.device, self.run)
