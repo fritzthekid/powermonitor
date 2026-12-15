@@ -215,7 +215,7 @@ def test_ac6_connection_up_is_bound_to_the_wifi_device():
 def test_ac6_full_round_settings_are_command_line_options(monkeypatch, capsys):
     monkeypatch.setattr(ww, "NtpSynced", lambda: lambda: True)
     seen = {}
-    monkeypatch.setattr(ww, "run", lambda wd, emit: seen.setdefault("s", wd.s))
+    monkeypatch.setattr(ww, "run", lambda wd, emit, **k: seen.setdefault("s", wd.s))
     assert ww.main(["--full-after-s", "1800", "--full-every-s", "7200"]) == 0
     assert (seen["s"].full_after_s, seen["s"].full_every_s) == (1800.0, 7200.0)
     assert "full_after_s=1800 " in capsys.readouterr().out

@@ -2,7 +2,8 @@
 
 `wifi-watchdog.service` brings aletheia's Wi-Fi back by itself after NetworkManager has given up on it.
 Introduced with issue #6 (AC1; analysis in `docs/issues/06-network-and-upload-resilience.md`); scan and full
-round added with issue #7 (`docs/issues/07-wifi-watchdog-scan-and-full-round.md`).
+round added with issue #7 (`docs/issues/07-wifi-watchdog-scan-and-full-round.md`); health checks of a connected
+link with issue #8 (`docs/issues/08-wifi-deaf-to-broadcasts.md`).
 
 ## Why it is needed
 
@@ -55,6 +56,30 @@ A real case (2026-12-14, Wi-Fi had been down for hours before the watchdog was i
 
 (Before issue #7, so without the `WIFI_SCAN` line and the `round`/`via` fields.)
 
+## Health checks while connected (issue #8)
+
+"Connected" in NetworkManager is not enough: in the basement on 2026-12-15, `wlan0` stayed associated and aletheia
+could reach the internet, but **no broadcast reached `wlan0`**. Nobody in the LAN could look up its Wi-Fi address
+(ARP/IPv6 neighbour discovery are broadcast/multicast), so ping and ssh to aletheia failed for hours. So while
+connected the watchdog also checks:
+
+- **Broadcast reception:** it counts broadcast/multicast frames arriving on `wlan0` (passive, a kernel filter on a
+  raw socket; needs root). In a home LAN some arrive every few seconds. **None for 5 min** → `WIFI_DEAF`.
+- **Router ping** over `wlan0` every **2 min**; **3 failures in a row** → `WIFI_NO_TRAFFIC`.
+
+On a finding it writes one `WIFI_DIAG` line, then **re-activates the current profile once** (`WIFI_RECONNECT
+round=deaf|no_traffic`, `nmcli connection up id <profile> ifname wlan0`). If the link is still deaf, the next
+finding comes 5 min later. When broadcasts come back: `WIFI_HEARING silent_s=...`.
+
+**Test phase:** a `WIFI_DIAG reason=periodic` line every **10 min** also while all is well, to compare the healthy
+and the deaf state. Switch it off later with `--diag-every-s 0`.
+
+`WIFI_DIAG` fields: `reason`, `profile`, `connected_s`, `bcast` (broadcasts counted since the last diag line),
+`silent_s`, from `/proc/net/wireless` `quality`, `signal_dbm`, `disc_crypt` (frames it could not decrypt),
+`disc_misc`, `missed_beacon`; from nmcli `signal_pct`, `chan`, `rate`, `same_chan` (other access points on that
+channel, from the last scan); `rekey_ago_s` (seconds since the last group-key change in wpa_supplicant's journal),
+`ping` (router ping now), and the interface counters `rx_packets`, `rx_dropped`, `tx_errors`, `tx_dropped`.
+
 ## Log lines
 
 Lines go to the **systemd journal only** (not to `/var/log/powermonitor/` and not to the cloud), in the guard's
@@ -62,13 +87,18 @@ format `YYYY-MM-DD HH:MM:SS KIND key=value ... time_synced=yes|no`.
 
 | Kind | When | Fields |
 |---|---|---|
-| `START` / `STOP` | service start / stop | `device`, `grace_s`, `retry_s`, `full_after_s`, `dry_run` |
+| `START` / `STOP` | service start / stop | `device`, `grace_s`, `retry_s`, `full_after_s`, `deaf_after_s`, `diag_every_s`, `deaf_action`, `dry_run` |
 | `WIFI_DOWN` | first check that finds the device not connected | `nm_state` |
-| `WIFI_RECONNECT` | before each attempt | `attempt`, `round=normal/full`, `down_s`, `nm_state`, `dry_run` |
+| `WIFI_RECONNECT` | before each attempt | `attempt`, `round=normal/full`, `down_s`, `nm_state`, `dry_run`; while connected `round=deaf/no_traffic`, `profile` |
 | `WIFI_SCAN` | scan at the start of each attempt | `visible` (networks seen), `known="profile:signal/chN,other:-"` |
 | `WIFI_RECONNECT_RESULT` | after each connect try (several per attempt possible) | `attempt`, `via` (`device`, a profile, or `-`), `ok=yes/no`, `detail` (nmcli's answer) |
 | `WIFI_UP` | connected again after a drop | `down_s`, `attempts` |
 | `WIFI_ABSENT` | device missing or unavailable (once) | `nm_state` (`none` = no device) |
+| `WIFI_DEAF` | connected, but no broadcast for 5 min | `silent_s` |
+| `WIFI_HEARING` | broadcasts arrive again after `WIFI_DEAF` | `silent_s` |
+| `WIFI_NO_TRAFFIC` / `WIFI_TRAFFIC_OK` | 3 router pings over `wlan0` failed / work again | `failed_pings` |
+| `WIFI_DIAG` | on a finding, and every 10 min in the test phase | see above |
+| `WIFI_BCAST_UNKNOWN` | broadcasts cannot be counted (not root); logged once, never read as deaf | `detail` |
 
 ## What it never does
 
@@ -85,20 +115,24 @@ On aletheia:
 systemctl status wifi-watchdog                    # running?
 journalctl -u wifi-watchdog -n 20                 # recent lines
 journalctl -u wifi-watchdog --since today | grep -E 'WIFI_(DOWN|UP)'   # today's drops and recoveries
+journalctl -u wifi-watchdog --since today | grep -E 'WIFI_(DEAF|HEARING|NO_TRAFFIC|DIAG)'   # health findings
 sudo systemctl disable --now wifi-watchdog        # switch it off
 ```
 
 - Installed once by hand: `docs/DEVELOPMENT.md`, USER ACTION 5. After that, CI deploys the code and restarts the
   service on every push to `main`; `make check-aletheia` warns if the installed wrapper or unit differ from the repo.
 - Starts at boot, after NetworkManager. `Restart=always`: if it crashes, systemd restarts it after 10 s.
-- Runs as root (`nmcli device connect` needs it), with `Nice=10`. Cost: one short `nmcli` call every 30 s, plus a
-  scan (~3 s) per attempt while Wi-Fi is down.
+- Runs as root (`nmcli device connect` and the broadcast counter need it), with `Nice=10`. Cost: one short
+  `nmcli` call every 30 s, a ping every 2 min, a few nmcli/journal calls per `WIFI_DIAG`, plus a scan (~3 s) per
+  attempt while Wi-Fi is down.
 
 ### Settings
 
 Command-line options, defaults in brackets: `--device` (wlan0), `--check-s` (30), `--grace-s` (45),
 `--retry-s` (120), `--busy-max-s` (120), `--full-after-s` (3600), `--full-every-s` (3600), `--dry-run` (scans and
 logs what it would try, never connects).
+Health checks (issue #8): `--deaf-after-s` (300, 0 = off), `--ping-every-s` (120, 0 = off), `--ping-fail-n` (3),
+`--diag-every-s` (600 in the test phase, 0 = only on findings), `--deaf-action` (`reconnect` or `log`).
 The unit uses the defaults. To change one on aletheia, add a drop-in with `sudo systemctl edit wifi-watchdog`:
 
 ```
@@ -115,7 +149,9 @@ To watch the logic without touching Wi-Fi, run it by hand:
 | File | Role |
 |---|---|
 | `src/powermonitor/wifi_watchdog.py` | logic (`Watchdog`, pure, tested) and the nmcli adapter |
+| `src/powermonitor/wifi_health.py` | health checks while connected (`Health`, pure) and their adapters (issue #8) |
 | `deploy/aletheia/wifi-watchdog.sh` | wrapper → `/usr/local/bin/`, runs the module from `~/powermonitor` |
 | `deploy/aletheia/wifi-watchdog.service` | systemd unit → `/etc/systemd/system/` |
 | `tests/test_wifi_watchdog.py` | tests `test_ac1_*` (issue #6) |
 | `tests/test_wifi_scan_and_full_round.py` | tests `test_ac1_*` … `test_ac6_*` (issue #7) |
+| `tests/test_wifi_health.py` | tests `test_ac1_*` … `test_ac6_*` (issue #8) |

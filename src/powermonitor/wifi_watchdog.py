@@ -31,6 +31,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 
+from powermonitor import wifi_health as wh
 from powermonitor.guard import format_event
 from powermonitor.guard_service import NtpSynced, now_wall
 
@@ -398,19 +399,62 @@ def run(
     state=None,
     nm=None,
     max_steps: int | None = None,
+    health: wh.Health | None = None,
+    hio=None,
 ) -> None:
+    """The loop. With `health` (issue #8) it also checks a connected link; `hio` offers bcast(), ping(),
+    diagnose() and profile() (default: wifi_health.HealthIO)."""
     state = state or (lambda: read_state(wd.s.device))
     nm = nm or NM(wd.s.device)
+    if health is not None and hio is None:
+        hio = wh.HealthIO(wd.s.device)
     n = 0
     while max_steps is None or n < max_steps:
-        r = wd.step(mono(), state())
+        t, st = mono(), state()
+        r = wd.step(t, st)
         for kind, kv in r.events:
             emit(kind, kv)
         if r.action:
             for kind, kv in attempt(wd, r.action, nm):
                 emit(kind, kv)
+        if health is not None:
+            check_health(wd, health, hio, nm, emit, t, st == CONNECTED, mono)
         n += 1
         sleep(wd.s.check_s)
+
+
+def check_health(wd: Watchdog, health: wh.Health, hio, nm, emit, t: float, connected: bool, mono) -> None:
+    """One health step: count broadcasts, ping when due, log findings and WIFI_DIAG, re-activate if asked."""
+    ping_ok = hio.ping() if health.ping_due(t, connected) else None
+    bcast = hio.bcast()
+    if bcast is None and not getattr(health, "bcast_unknown_logged", False):
+        emit(
+            "WIFI_BCAST_UNKNOWN", {"device": wd.s.device, "detail": '"cannot count broadcasts (root needed)"'}
+        )
+        health.bcast_unknown_logged = True
+    h = health.step(t, connected, bcast, ping_ok)
+    for kind, kv in h.events:
+        emit(kind, kv)
+    if h.diag:
+        emit(
+            "WIFI_DIAG", {"device": wd.s.device, "reason": h.diag, **health.diag_context(t), **hio.diagnose()}
+        )
+    if h.reconnect:
+        name = hio.profile()
+        emit(
+            "WIFI_RECONNECT",
+            {
+                "device": wd.s.device,
+                "round": h.reconnect,
+                "profile": f'"{_q(name or "-")}"',
+                "dry_run": "yes" if wd.s.dry_run else "no",
+            },
+        )
+        if wd.s.dry_run:
+            return
+        ok, detail = nm.connection_up(name) if name else (False, "no active profile")
+        emit(*wd.result(ok, detail, via=_q(name or "-")))
+        health.reconnected(mono())
 
 
 def main(argv=None) -> int:
@@ -424,13 +468,22 @@ def main(argv=None) -> int:
     ap.add_argument("--busy-max-s", type=float, default=Settings.busy_max_s)
     ap.add_argument("--full-after-s", type=float, default=Settings.full_after_s)
     ap.add_argument("--full-every-s", type=float, default=Settings.full_every_s)
+    hs = wh.HealthSettings
+    ap.add_argument("--deaf-after-s", type=float, default=hs.deaf_after_s, help="0 = no broadcast check")
+    ap.add_argument("--ping-every-s", type=float, default=hs.ping_every_s, help="0 = no router ping")
+    ap.add_argument("--ping-fail-n", type=int, default=hs.ping_fail_n)
+    ap.add_argument(
+        "--diag-every-s", type=float, default=hs.diag_every_s, help="0 = WIFI_DIAG only on findings"
+    )
+    ap.add_argument("--deaf-action", choices=["reconnect", "log"], default=hs.deaf_action)
     ap.add_argument("--dry-run", action="store_true", help="scan and log, but never connect")
     a = ap.parse_args(argv)
     s = Settings(
         a.device, a.check_s, a.grace_s, a.retry_s, a.busy_max_s, a.full_after_s, a.full_every_s, a.dry_run
     )
-    if s.problems():
-        print("invalid settings: " + "; ".join(s.problems()), file=sys.stderr)
+    h = wh.HealthSettings(a.deaf_after_s, a.ping_every_s, a.ping_fail_n, a.diag_every_s, a.deaf_action)
+    if s.problems() or h.problems():
+        print("invalid settings: " + "; ".join(s.problems() + h.problems()), file=sys.stderr)
         return 2
     synced = NtpSynced()
 
@@ -445,11 +498,14 @@ def main(argv=None) -> int:
             "grace_s": s.grace_s,
             "retry_s": s.retry_s,
             "full_after_s": s.full_after_s,
+            "deaf_after_s": h.deaf_after_s,
+            "diag_every_s": h.diag_every_s,
+            "deaf_action": h.deaf_action,
             "dry_run": "yes" if s.dry_run else "no",
         },
     )
     try:
-        run(Watchdog(s), emit)
+        run(Watchdog(s), emit, health=wh.Health(h, s.device))
     finally:
         emit("STOP", {"device": s.device})
     return 0
