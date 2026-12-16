@@ -71,4 +71,7 @@ Findings:
 - **Test a new profile once, in range:** `sudo nmcli connection up <profile>` shows at once whether its password is
   right, instead of at the next drop.
 
-**Not yet verified:** a real full round (no outage has lasted an hour since the new version runs).
+**Closed 2026-12-16** (owner). The scan and the normal rounds are verified on real outages; **not verified on the
+device:** a real full round (no outage has lasted an hour since this version runs; it is covered by
+`test_ac*` in `tests/test_wifi_scan_and_full_round.py` only). Since 2026-12-15 the home profile is bound to a
+repeater near aletheia (priority 10) with the basement profile as fallback (priority 5); see issue 08.
