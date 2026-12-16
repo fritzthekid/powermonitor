@@ -24,8 +24,10 @@ The BLE chain (Nano -> tiwaz) was built first, as a powerbank-based experiment. 
 
 ### aletheia (the Pi that must log outages)
 - Raspberry Pi **1 Model B+ Rev 1.2**, armv6l, 512 MB RAM, 40-pin header. Kernel `6.18.65+rpt-rpi-v6`.
-- Raspberry Pi OS Lite 32-bit **Trixie**, NetworkManager. User `eduard`. `ssh aletheia` (name fixed in `/etc/hosts`;
-  access from the workstation goes through a NAT firewall, so the Pi sees the firewall's address).
+- Raspberry Pi OS Lite 32-bit **Trixie**, NetworkManager. User `eduard`. `ssh aletheia` goes over **Wi-Fi only**
+  (alias in `~/.ssh/config` on the workstation, also used by the CI; see `docs/DEVELOPMENT.md`); the Wi-Fi address
+  is pinned in the router's DHCP settings. Access from the workstation goes through a NAT firewall, so the Pi sees
+  the firewall's address. Ethernet exists on the board but is not used in production (only for analysis).
 - **No RTC.** After a boot without network the clock is wrong until NTP syncs. Check with
   `timedatectl show -p NTPSynchronized --value`.
 - Serial console enabled (`enable_uart=1`, `console=serial0,115200` in `/boot/firmware/cmdline.txt`), used with
@@ -35,10 +37,20 @@ The BLE chain (Nano -> tiwaz) was built first, as a powerbank-based experiment. 
   `/usr/local/bin/wlan-guard.sh` (driver reload, cf. issue 04). sudo needs a password; `eduard` is in group `i2c`.
 - Tuning done: cloud-init disabled (`/etc/cloud/cloud-init.disabled`), swap off (`Mechanism=none` in
   `/etc/rpi/swap.conf`), persistent journal. Boot takes ~2 min (NetworkManager ~33–40 s).
-- Wi-Fi: since 2026-12 a USB stick with RTL8188EUS (driver `rtl8xxxu`; before: Edimax EW-7811Un, `rtl8192cu`),
-  SSID `ubnt.Box`, power save off. **Known problem:** after a short beacon loss NetworkManager blocks the profile
-  (`no-secrets`) and Wi-Fi stays down (issue #6). **`wifi-watchdog.service` reconnects it after ~45–75 s**, see
-  `docs/WIFI-WATCHDOG.md`. Not caused by supply voltage (`get_throttled` stayed `0x0`).
+- Wi-Fi: USB stick with RTL8188EUS (driver `rtl8xxxu`); the Edimax EW-7811Un (`rtl8192cu`) hangs and is not
+  usable. Power save off on both profiles. aletheia stands in the basement.
+- **Wi-Fi setup since 2026-12-15:** a repeater of the home network near aletheia (about -58 dBm). Two
+  NetworkManager profiles:
+  - home profile (SSID `ubnt.Box`), **bound to the repeater's BSSID**, autoconnect priority **10**;
+  - basement profile (the basement access point's own network), priority **5**, as fallback.
+  If the repeater is gone, NetworkManager falls back to the basement profile within seconds; it does **not**
+  switch back by itself while that link works (`sudo nmcli connection up <home profile> ifname wlan0`).
+  If the repeater moves or is replaced, its BSSID in the home profile must be updated (or the binding removed).
+- **Known problems:** (1) after a short beacon loss NetworkManager blocks a profile (`no-secrets`, issue #6);
+  (2) on the basement access point the stick sometimes went deaf to broadcasts right after a group rekey, so
+  nobody could reach it (issue #8); on the repeater: no finding in 30 h. **`wifi-watchdog.service`** reconnects
+  in both cases, see `docs/WIFI-WATCHDOG.md`. A re-activation once left the stick hung (no network visible);
+  only unplugging it helped. Not caused by supply voltage (`get_throttled` stayed `0x0`).
 - A cosmetic warning `sudo: unable to resolve host aletheia` may still appear (needs `127.0.1.1 aletheia` in `/etc/hosts`).
 - I²C: must be enabled (`raspi-config nonint do_i2c 0`), packages `python3-smbus i2c-tools`.
 
