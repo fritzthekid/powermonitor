@@ -57,6 +57,11 @@ Measured with 100 test broadcasts per minute from itaka and wlan0's receive coun
   broadcasts arrive normally and pings over Wi-Fi take 6-37 ms when the reply comes back over Wi-Fi. When the
   repeater was unplugged, NetworkManager fell back to the basement profile within a second; it does not switch
   back on its own while that link works.
+- **30 h on the repeater without the cable (2026-12-15 17:02 to 2026-12-16 23:17):** no `WIFI_DEAF`, no
+  `WIFI_NO_TRAFFIC`, no `WIFI_DOWN`, no re-activation; every periodic `WIFI_DIAG` had `ping=ok`, -57 to -60 dBm
+  and 180-620 broadcasts per 10 min (so `deaf_after_s` = 300 s leaves a wide margin even in the quietest hour).
+  Reachable from the LAN at the end. So the deafness belongs to this stick together with the basement access
+  point, not to the stick alone.
 
 ## Goal
 
@@ -104,10 +109,11 @@ Measured with 100 test broadcasts per minute from itaka and wlan0's receive coun
 
 ## Status
 
-**Done in code 2026-12-15** (`src/powermonitor/wifi_health.py`, loop in `wifi_watchdog.check_health`).
-The real counter was checked on aletheia without root in an isolated network namespace (`unshare -rn`, veth pair):
-50 of 50 broadcasts counted; of 50 unicasts exactly 1 (the ARP request the first one triggers); an unknown
-device and a missing root give "unknown". Deployed 2026-12-15 11:01: the deaf check works on the real link (four findings, see above; three
-re-activations restored broadcasts, one left the stick hung). AC7 added the same day after the cable artefact.
-**Open:** a night without the cable (on the repeater) to see how often deafness comes back; whether a hung stick
-needs a USB reset by the watchdog (possible next issue); whether another chipset avoids both problems.
+**Closed 2026-12-16.** Deployed 2026-12-15 11:01; the deaf check works on the real link (four findings on the
+basement access point, three re-activations restored broadcasts, one left the stick hung). AC7 (no router ping
+while a cable has a link) added the same day after the cable artefact. Then 30 h on the repeater without a
+single finding. The real counter was also checked on aletheia without root in an isolated network namespace
+(`unshare -rn`, veth pair): 50 of 50 broadcasts counted; of 50 unicasts exactly 1 (the ARP request).
+
+**Left open, as separate work if it comes back:** a USB reset by the watchdog for a hung stick (no network
+visible); another chipset; Wi-Fi findings in the uploaded cloud log (today only in the journal on aletheia).
