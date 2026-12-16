@@ -20,7 +20,7 @@ PYTHON_VERSION ?= 3.13.5
 UV   ?= $(shell command -v uv 2>/dev/null || echo $(HOME)/.local/bin/uv)
 VENV := .venv-ci
 PY   := $(VENV)/bin/python
-SSH  := ssh -o BatchMode=yes -o ConnectTimeout=10
+SSH  := ssh -o BatchMode=yes -o ConnectTimeout=20 -o ConnectionAttempts=3
 RSYNC := rsync -rlt --delete --exclude __pycache__ -e "$(SSH)"
 REMOTE_PY := cd $(DEPLOY_DIR) && PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 python3
 

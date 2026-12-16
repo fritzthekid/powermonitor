@@ -18,6 +18,25 @@ runs the tests on every push and, on `main`, deploys the code to aletheia over s
 CI (`.github/workflows/ci.yml`): `make test lint` on every push; on `main` also deploy, check, restart and status.
 There is no `pull_request` trigger because the repo is public and forks must never run on itaka.
 
+## ssh access to aletheia (itaka, also used by the CI runner)
+
+The runner on itaka runs as the owner's user, so `make` and the CI use the `aletheia` alias from
+`~/.ssh/config`. aletheia is reached over **Wi-Fi only**, as in production (no Ethernet there); its Wi-Fi address
+is pinned in the router's DHCP settings. A lost first packet (the address is resolved through a mesh node) is
+covered by ssh's own retries; the Makefile adds `ConnectTimeout=20 ConnectionAttempts=3`.
+
+```
+Host aletheia
+    HostName <aletheia's Wi-Fi address>
+    HostKeyAlias aletheia
+    ConnectTimeout 20
+    ConnectionAttempts 3
+```
+
+For analysis with a cable plugged in: `ssh -o HostName=<Ethernet address> aletheia` (same host key through
+`HostKeyAlias`). Note: with the cable in, aletheia also answers for its Wi-Fi address on the cable, so a reply
+from the Wi-Fi address then says nothing about Wi-Fi (`docs/issues/08-wifi-deaf-to-broadcasts.md`).
+
 ## What runs where on aletheia
 
 ```
