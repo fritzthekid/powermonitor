@@ -187,6 +187,10 @@ class FakeIO:
         self.bcasts, self.ping_ok, self.prof = list(bcasts), ping, profile
         self.pings = 0
         self.wired_links = list(wired or [])  # per step; empty = no wired link
+        self.has_ipv4 = True
+
+    def ipv4(self):
+        return self.has_ipv4
 
     def wired(self):
         return self.wired_links.pop(0) if self.wired_links else None
@@ -206,10 +210,18 @@ class FakeIO:
 
 
 class FakeNM:
+    """Since issue #9 a health reconnect scans and connects to the best access point."""
+
     def __init__(self):
         self.calls = []
 
-    def connection_up(self, name):
+    def profiles(self):
+        return [ww.Profile("home", "HomeNet")]
+
+    def scan(self, rescan=True):
+        return [ww.Seen("HomeNet", 70, "6", "TEST:AP:01")]
+
+    def connection_up(self, name, ap=None):
         self.calls.append(name)
         return True, "Connection successfully activated"
 
@@ -233,11 +245,11 @@ def loop(io, steps, s=None, h=None):
 def test_ac4_deaf_link_is_diagnosed_and_its_profile_reactivated():
     lines, nm = loop(FakeIO([0] * 20), 12)
     kinds = [k for k, _ in lines]
-    assert kinds == ["WIFI_DEAF", "WIFI_DIAG", "WIFI_RECONNECT", "WIFI_RECONNECT_RESULT"]
+    assert kinds == ["WIFI_DEAF", "WIFI_DIAG", "WIFI_RECONNECT", "WIFI_SCAN", "WIFI_RECONNECT_RESULT"]
     diag = lines[1][1]
     assert diag["reason"] == "deaf" and diag["signal_dbm"] == -73 and diag["bcast"] == 0
     assert lines[2][1]["round"] == "deaf" and lines[2][1]["profile"] == '"home"'
-    assert lines[3][1]["ok"] == "yes" and lines[3][1]["via"] == '"home"'
+    assert lines[4][1]["ok"] == "yes" and lines[4][1]["via"] == '"home"'
     assert nm.calls == ["home"]
 
 
@@ -309,7 +321,7 @@ def test_ac6_invalid_health_settings_are_rejected(bad):
 def test_ac6_command_line_options_and_start_line(monkeypatch, capsys):
     monkeypatch.setattr(ww, "NtpSynced", lambda: lambda: True)
     seen = {}
-    monkeypatch.setattr(ww, "run", lambda wd, emit, health=None: seen.setdefault("h", health.s))
+    monkeypatch.setattr(ww, "run", lambda wd, emit, health=None, roam=None: seen.setdefault("h", health.s))
     argv = ["--deaf-after-s", "240", "--ping-every-s", "60", "--diag-every-s", "0", "--deaf-action", "log"]
     assert ww.main(argv) == 0
     h = seen["h"]

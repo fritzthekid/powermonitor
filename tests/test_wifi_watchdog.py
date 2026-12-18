@@ -117,7 +117,7 @@ def test_ac1_loop_reports_attempt_and_result_and_never_touches_other_devices():
             nmcli.append("connect wlan0")
             return True, "ok"
 
-        def connection_up(self, name):
+        def connection_up(self, name, ap=None):
             nmcli.append(f"up {name}")
             return True, "ok"
 
@@ -133,7 +133,7 @@ def test_ac1_loop_reports_attempt_and_result_and_never_touches_other_devices():
     kinds = [k for k, _ in lines]
     assert kinds == ["WIFI_DOWN", "WIFI_RECONNECT", "WIFI_SCAN", "WIFI_RECONNECT_RESULT", "WIFI_UP"]
     lines.remove(lines[2])
-    assert lines[2][1]["ok"] == "yes" and nmcli == ["connect wlan0"]
+    assert lines[2][1]["ok"] == "yes" and nmcli == ["up home"]  # issue #9: the best visible one first
 
 
 @pytest.mark.parametrize(

@@ -3,7 +3,8 @@
 `wifi-watchdog.service` brings aletheia's Wi-Fi back by itself after NetworkManager has given up on it.
 Introduced with issue #6 (AC1; analysis in `docs/issues/06-network-and-upload-resilience.md`); scan and full
 round added with issue #7 (`docs/issues/07-wifi-watchdog-scan-and-full-round.md`); health checks of a connected
-link with issue #8 (`docs/issues/08-wifi-deaf-to-broadcasts.md`).
+link with issue #8 (`docs/issues/08-wifi-deaf-to-broadcasts.md`); best access point, roaming and the IPv4 check
+with issue #9 (`docs/issues/09-wifi-best-access-point.md`).
 
 ## Why it is needed
 
@@ -32,9 +33,11 @@ while the watchdog waits shows as `WIFI_DOWN` … `WIFI_UP attempts=0`.
 1. **Look around:** a fresh scan; `WIFI_SCAN` lists every known Wi-Fi profile with signal and channel, or `-` if
    it is not visible.
 2. **No known network visible:** no connect at all (`ok=no detail="no known network visible"`).
-3. `nmcli device connect wlan0`: NetworkManager picks the best visible profile by priority.
-4. If that fails: `nmcli connection up id <profile> ifname wlan0` for each visible known profile, strongest
-   first, until one works.
+3. **Best access point first (issue #9):** every visible access point of a known network is a candidate,
+   strongest signal first (ties: higher profile priority). The best **3** are tried one by one with
+   `nmcli connection up id <profile> ifname wlan0 ap <BSSID>` until one works. `ap` applies to this connection
+   only; the profile is not changed. A profile with a BSSID binding only gets its bound access point.
+4. Only if none works: `nmcli device connect wlan0` (NetworkManager picks by itself).
 
 **Full round:** if Wi-Fi is still down after **1 hour**, the next attempt tries **all** known Wi-Fi profiles,
 highest priority first, including ones the scan did not show (hidden networks, a missed weak one). Again every
@@ -69,9 +72,27 @@ connected the watchdog also checks:
   cable (another wired interface) has a link: the router may then answer over the cable, and the ping would fail
   although Wi-Fi is fine (`WIFI_PING_SKIPPED` / `WIFI_PING_RESUMED`, `ping=skipped` in `WIFI_DIAG`).
 
-On a finding it writes one `WIFI_DIAG` line, then **re-activates the current profile once** (`WIFI_RECONNECT
-round=deaf|no_traffic`, `nmcli connection up id <profile> ifname wlan0`). If the link is still deaf, the next
+- **IPv4 address (issue #9):** connected, but no IPv4 address on `wlan0` for **3 min** → `WIFI_NO_IPV4`
+  (2026-12-18: DHCP timed out, IPv6 worked, NetworkManager said "connected", nobody could reach the Pi). Works
+  with a cable plugged in too.
+
+On a finding it writes one `WIFI_DIAG` line, then **reconnects once to the best access point** (`WIFI_RECONNECT
+round=deaf|no_traffic|no_ipv4`, a fresh scan, then steps 3 of an attempt above; if no candidate works, the
+current profile without `ap`). If the link is still deaf, the next
 finding comes 5 min later. When broadcasts come back: `WIFI_HEARING silent_s=...`.
+
+## Roaming while connected (issue #9)
+
+NetworkManager chooses an access point when it connects and then sticks to it, however weak it gets. So every
+**2 min** while connected the watchdog looks at the current signal in NetworkManager's cached list (no radio
+scan). Only if it is **below 50 %** it scans. If another access point of a known network is **at least 20
+points stronger on 2 checks in a row** (the same one), it logs `WIFI_ROAM` and connects to it
+(`connection up ... ap <BSSID>`); then no further roam for **10 min**. On a good link it never scans. Margin,
+confirmation and gap keep two similar access points from flapping.
+
+**No BSSID binding needed any more.** A binding in a profile is respected (only its access point is used), so to
+let the watchdog choose, remove it once (USER ACTION):
+`sudo nmcli connection modify <profile> 802-11-wireless.bssid ""`.
 
 **Test phase:** a `WIFI_DIAG reason=periodic` line every **10 min** also while all is well, to compare the healthy
 and the deaf state. Switch it off later with `--diag-every-s 0`.
@@ -89,16 +110,18 @@ format `YYYY-MM-DD HH:MM:SS KIND key=value ... time_synced=yes|no`.
 
 | Kind | When | Fields |
 |---|---|---|
-| `START` / `STOP` | service start / stop | `device`, `grace_s`, `retry_s`, `full_after_s`, `deaf_after_s`, `diag_every_s`, `deaf_action`, `dry_run` |
+| `START` / `STOP` | service start / stop | `device`, `grace_s`, `retry_s`, `full_after_s`, `deaf_after_s`, `diag_every_s`, `deaf_action`, `noip_after_s`, `max_aps`, `roam_check_s`, `roam_below`, `roam_margin`, `dry_run` |
 | `WIFI_DOWN` | first check that finds the device not connected | `nm_state` |
-| `WIFI_RECONNECT` | before each attempt | `attempt`, `round=normal/full`, `down_s`, `nm_state`, `dry_run`; while connected `round=deaf/no_traffic`, `profile` |
+| `WIFI_RECONNECT` | before each attempt | `attempt`, `round=normal/full`, `down_s`, `nm_state`, `dry_run`; while connected `round=deaf/no_traffic/no_ipv4`, `profile` |
 | `WIFI_SCAN` | scan at the start of each attempt | `visible` (networks seen), `known="profile:signal/chN,other:-"` |
-| `WIFI_RECONNECT_RESULT` | after each connect try (several per attempt possible) | `attempt`, `via` (`device`, a profile, or `-`), `ok=yes/no`, `detail` (nmcli's answer) |
+| `WIFI_RECONNECT_RESULT` | after each connect try (several per attempt possible) | `attempt`, `via` (`device`, a profile, or `-`), `ap` (BSSID, when one was chosen), `ok=yes/no`, `detail` (nmcli's answer) |
 | `WIFI_UP` | connected again after a drop | `down_s`, `attempts` |
 | `WIFI_ABSENT` | device missing or unavailable (once) | `nm_state` (`none` = no device) |
 | `WIFI_DEAF` | connected, but no broadcast for 5 min | `silent_s` |
 | `WIFI_HEARING` | broadcasts arrive again after `WIFI_DEAF` | `silent_s` |
 | `WIFI_NO_TRAFFIC` / `WIFI_TRAFFIC_OK` | 3 router pings over `wlan0` failed / work again | `failed_pings` |
+| `WIFI_NO_IPV4` | connected without an IPv4 address for 3 min | `for_s` |
+| `WIFI_ROAM` | moving to a clearly better access point while connected | `from`, `from_signal`, `to`, `to_signal`, `profile`, `dry_run` |
 | `WIFI_PING_SKIPPED` / `WIFI_PING_RESUMED` | a cable got / lost its link: router ping paused / back | `wired`, `reason` |
 | `WIFI_DIAG` | on a finding, and every 10 min in the test phase | see above |
 | `WIFI_BCAST_UNKNOWN` | broadcasts cannot be counted (not root); logged once, never read as deaf | `detail` |
@@ -118,7 +141,8 @@ On aletheia:
 systemctl status wifi-watchdog                    # running?
 journalctl -u wifi-watchdog -n 20                 # recent lines
 journalctl -u wifi-watchdog --since today | grep -E 'WIFI_(DOWN|UP)'   # today's drops and recoveries
-journalctl -u wifi-watchdog --since today | grep -E 'WIFI_(DEAF|HEARING|NO_TRAFFIC|DIAG)'   # health findings
+journalctl -u wifi-watchdog --since today | grep -E 'WIFI_(DEAF|HEARING|NO_TRAFFIC|NO_IPV4|DIAG)'   # health findings
+journalctl -u wifi-watchdog --since today | grep -E 'WIFI_(ROAM|RECONNECT_RESULT)'   # which access point
 sudo systemctl disable --now wifi-watchdog        # switch it off
 ```
 
@@ -126,8 +150,9 @@ sudo systemctl disable --now wifi-watchdog        # switch it off
   service on every push to `main`; `make check-aletheia` warns if the installed wrapper or unit differ from the repo.
 - Starts at boot, after NetworkManager. `Restart=always`: if it crashes, systemd restarts it after 10 s.
 - Runs as root (`nmcli device connect` and the broadcast counter need it), with `Nice=10`. Cost: one short
-  `nmcli` call every 30 s, a ping every 2 min, a few nmcli/journal calls per `WIFI_DIAG`, plus a scan (~3 s) per
-  attempt while Wi-Fi is down.
+  `nmcli` call every 30 s, a ping and a cached-list `nmcli` call every 2 min, an `ip` call every 30 s, a few
+  nmcli/journal calls per `WIFI_DIAG`, plus a scan (~3 s) per attempt while Wi-Fi is down and per roaming check
+  while the signal is weak.
 
 ### Settings
 
@@ -136,6 +161,8 @@ Command-line options, defaults in brackets: `--device` (wlan0), `--check-s` (30)
 logs what it would try, never connects).
 Health checks (issue #8): `--deaf-after-s` (300, 0 = off), `--ping-every-s` (120, 0 = off), `--ping-fail-n` (3),
 `--diag-every-s` (600 in the test phase, 0 = only on findings), `--deaf-action` (`reconnect` or `log`).
+Best access point (issue #9): `--max-aps` (3), `--noip-after-s` (180, 0 = off), `--roam-check-s` (120, 0 = no
+roaming), `--roam-below` (50 %), `--roam-margin` (20 points), `--roam-confirm-n` (2), `--roam-gap-s` (600).
 The unit uses the defaults. To change one on aletheia, add a drop-in with `sudo systemctl edit wifi-watchdog`:
 
 ```
@@ -152,9 +179,11 @@ To watch the logic without touching Wi-Fi, run it by hand:
 | File | Role |
 |---|---|
 | `src/powermonitor/wifi_watchdog.py` | logic (`Watchdog`, pure, tested) and the nmcli adapter |
-| `src/powermonitor/wifi_health.py` | health checks while connected (`Health`, pure) and their adapters (issue #8) |
+| `src/powermonitor/wifi_health.py` | health checks while connected (`Health`, pure) and their adapters (issue #8, IPv4 check #9) |
+| `src/powermonitor/wifi_roam.py` | roaming decision (`Roam`, pure) (issue #9) |
 | `deploy/aletheia/wifi-watchdog.sh` | wrapper → `/usr/local/bin/`, runs the module from `~/powermonitor` |
 | `deploy/aletheia/wifi-watchdog.service` | systemd unit → `/etc/systemd/system/` |
 | `tests/test_wifi_watchdog.py` | tests `test_ac1_*` (issue #6) |
 | `tests/test_wifi_scan_and_full_round.py` | tests `test_ac1_*` … `test_ac6_*` (issue #7) |
-| `tests/test_wifi_health.py` | tests `test_ac1_*` … `test_ac6_*` (issue #8) |
+| `tests/test_wifi_health.py` | tests `test_ac1_*` … `test_ac7_*` (issue #8) |
+| `tests/test_wifi_best_ap.py` | tests `test_ac1_*` … `test_ac6_*` (issue #9) |

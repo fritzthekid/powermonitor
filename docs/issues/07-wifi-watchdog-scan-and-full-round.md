@@ -18,6 +18,8 @@ GitHub: #7. Opened 2026-12-14. Builds on issue #6 (AC1, the watchdog). Feature d
 3. **Normal round:** first `nmcli device connect wlan0` (NM picks the profile); if that fails, `nmcli connection up
    id <profile> ifname wlan0` for each *visible* known profile, strongest signal first, until one works. One
    `WIFI_RECONNECT_RESULT via="<device|profile>"` per try. Test `test_ac3_*`.
+   **Changed by issue #9 (2026-12-18):** the visible access points of known profiles come first, strongest first,
+   each with `ap <BSSID>`; `device connect` is now the fallback. The tests were updated accordingly.
 4. **Full round:** once Wi-Fi has been down for `full_after_s` (default 3600 s), the next attempt is a full round, and
    again every `full_every_s` (3600 s) while it stays down: `connection up` for **all** known Wi-Fi profiles, highest
    `autoconnect-priority` first, then visible and stronger first, until one works. It takes the place of one normal

@@ -32,7 +32,7 @@ class FakeNM:
         self.calls.append("device")
         return self.device_ok, "device result"
 
-    def connection_up(self, name):
+    def connection_up(self, name, ap=None):
         self.calls.append(f"up {name}")
         return name in self.up_ok, f"up {name} result"
 
@@ -68,21 +68,21 @@ def test_ac2_no_known_network_visible_means_no_connect_attempt():
     assert ev[-1][1]["detail"] == '"no known network visible"'
 
 
-# AC3: device connect first, then each visible known profile, strongest first --------------------------
+# AC3 (order changed by issue #9 AC2): visible known profiles strongest first, then device connect -------
 
 
-def test_ac3_device_connect_first_and_done_if_it_works():
-    nm = FakeNM(seen=[Seen("HomeNet", 81, "1")], device_ok=True)
-    ev = attempt(Watchdog(Settings()), "normal", nm)
-    assert nm.calls == ["scan", "device"]
-    assert results(ev) == [('"device"', "yes")]
-
-
-def test_ac3_if_device_connect_fails_visible_profiles_are_tried_strongest_first_until_one_works():
+def test_ac3_visible_profiles_strongest_first_until_one_works():
     nm = FakeNM(seen=[Seen("HomeNet", 40, "1"), Seen("Phone Hotspot", 90, "6")], up_ok={"home"})
     ev = attempt(Watchdog(Settings()), "normal", nm)
-    assert nm.calls == ["scan", "device", "up travel", "up home"]
-    assert results(ev) == [('"device"', "no"), ('"travel"', "no"), ('"home"', "yes")]
+    assert nm.calls == ["scan", "up travel", "up home"]
+    assert results(ev) == [('"travel"', "no"), ('"home"', "yes")]
+
+
+def test_ac3_device_connect_only_as_the_fallback():
+    nm = FakeNM(seen=[Seen("HomeNet", 81, "1")], device_ok=True)
+    ev = attempt(Watchdog(Settings()), "normal", nm)
+    assert nm.calls == ["scan", "up home", "device"]
+    assert results(ev) == [('"home"', "no"), ('"device"', "yes")]
 
 
 def test_ac3_profiles_that_are_not_visible_are_not_tried_in_a_normal_round():
@@ -142,7 +142,7 @@ def test_ac5_dry_run_scans_and_logs_the_plan_but_never_connects():
     wd = Watchdog(Settings(dry_run=True))
     ev = attempt(wd, "normal", nm)
     assert nm.calls == ["scan"]
-    assert ev[-1][1]["detail"] == '"dry run, would try: device, home"'
+    assert ev[-1][1]["detail"] == '"dry run, would try: home, device"'
     assert attempt(wd, "full", nm)[-1][1]["detail"] == '"dry run, would try: travel, home"'
 
 
@@ -169,15 +169,18 @@ def test_ac6_reads_wifi_profiles_with_ssid_and_priority_and_skips_other_types():
                 "home:802-11-wireless\nlo:loopback\nWired connection 1:802-3-ethernet\n"
                 "shed\\:x:802-11-wireless\n",
             ),
-            "id home": (0, "HomeNet\n0\n"),
-            "id shed:x": (0, "Shed\\:AP\n7\n"),
+            "id home": (0, "HomeNet\n0\n\n"),
+            "id shed:x": (0, "Shed\\:AP\n7\nTEST\\:AP\\:01\n"),
         }
     )
-    assert ww.wifi_profiles(run=r) == [Profile("home", "HomeNet", 0), Profile("shed:x", "Shed:AP", 7)]
+    assert ww.wifi_profiles(run=r) == [
+        Profile("home", "HomeNet", 0),
+        Profile("shed:x", "Shed:AP", 7, "TEST:AP:01"),
+    ]
     assert r.calls[1] == [
         "nmcli",
         "-g",
-        "802-11-wireless.ssid,connection.autoconnect-priority",
+        "802-11-wireless.ssid,connection.autoconnect-priority,802-11-wireless.bssid",
         "connection",
         "show",
         "id",
@@ -186,14 +189,18 @@ def test_ac6_reads_wifi_profiles_with_ssid_and_priority_and_skips_other_types():
 
 
 def test_ac6_scan_parses_terse_output_with_escaped_colons_and_skips_hidden():
-    r = Runner({"wifi list": (0, "HomeNet:81:1\nShed\\:AP:40:11\n:30:6\nbroken\n")})
-    assert ww.scan("wlan0", run=r) == [Seen("HomeNet", 81, "1"), Seen("Shed:AP", 40, "11")]
+    out = "*:TEST\\:AP\\:01:HomeNet:81:1\n :test\\:ap\\:02:Shed\\:AP:40:11\n :TEST\\:AP\\:03::30:6\nbroken\n"
+    r = Runner({"wifi list": (0, out)})
+    assert ww.scan("wlan0", run=r) == [
+        Seen("HomeNet", 81, "1", "TEST:AP:01", True),
+        Seen("Shed:AP", 40, "11", "TEST:AP:02", False),
+    ]
     assert r.calls == [
         [
             "nmcli",
             "-t",
             "-f",
-            "SSID,SIGNAL,CHAN",
+            "IN-USE,BSSID,SSID,SIGNAL,CHAN",
             "device",
             "wifi",
             "list",

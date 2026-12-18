@@ -1,4 +1,4 @@
-"""Wi-Fi watchdog for aletheia (issue #6 AC1, issue #7 scan and full round).
+"""Wi-Fi watchdog for aletheia (issue #6 AC1, issue #7 scan and full round, issue #9 best access point).
 
 The access point sometimes vanishes for 30-40 s (beacon loss). When it is back, it first rejects the client
 with a stale association (PREV_AUTH_NOT_VALID); wpa_supplicant reads that as a wrong key, NetworkManager asks
@@ -10,15 +10,15 @@ A plain `nmcli device connect wlan0` a little later works. This watchdog does ex
   then again every `retry_s` (default 120 s) while it stays down;
 - no attempt while NM is busy connecting by itself (states 40-90), unless that lasts longer than `busy_max_s`;
 - before each attempt it scans and logs which known networks are visible (WIFI_SCAN); with none visible it
-  does not try; otherwise it reconnects the *device* (NM picks the best visible profile by priority) and, if
-  that fails, each visible known profile, strongest first (issue #7);
+  does not try (issue #7); otherwise it connects to the strongest access points of known networks, one by one
+  (`connection up ... ap <BSSID>`), and only then lets NM pick (`device connect`) (issue #9);
 - after `full_after_s` down (default 1 h), and then every `full_every_s` (1 h), a full round tries *all*
   known Wi-Fi profiles by priority, visible or not (hidden networks, a scan that missed one) (issue #7).
 Never touches other devices, profiles, the firewall, or reboots.
 
 Lines go to stdout (journal) in the guard's line format: WIFI_DOWN, WIFI_RECONNECT, WIFI_RECONNECT_RESULT,
-WIFI_UP, WIFI_ABSENT, WIFI_SCAN, START/STOP. Decision logic (`Watchdog`, `plan`, `attempt`) is pure;
-nmcli lives in the adapters below.
+WIFI_UP, WIFI_ABSENT, WIFI_SCAN, WIFI_ROAM, START/STOP. Decision logic (`Watchdog`, `plan`, `candidates`,
+`attempt`, `wifi_roam.Roam`) is pure; nmcli lives in the adapters below.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ import time
 from dataclasses import dataclass, field
 
 from powermonitor import wifi_health as wh
+from powermonitor import wifi_roam as wr
 from powermonitor.guard import format_event
 from powermonitor.guard_service import NtpSynced, now_wall
 
@@ -50,6 +51,7 @@ class Settings:
     full_after_s: float = 3600.0  # down this long: the next attempt is a full round over all known profiles
     full_every_s: float = 3600.0  # ... and again this often while it stays down
     dry_run: bool = False
+    max_aps: int = 3  # issue #9: best access points tried per round before NM picks by itself
 
     def problems(self) -> list[str]:
         out = []
@@ -61,6 +63,8 @@ class Settings:
             out.append("grace_s, busy_max_s must be >= 0 and retry_s > 0")
         if self.full_after_s < 0 or self.full_every_s <= 0:
             out.append("full_after_s must be >= 0 and full_every_s > 0")
+        if self.max_aps < 1:
+            out.append("max_aps must be >= 1")
         return out
 
 
@@ -154,17 +158,12 @@ class Watchdog:
         )
         return r
 
-    def result(self, ok: bool, detail: str, via: str = "device") -> tuple[str, dict]:
-        return (
-            "WIFI_RECONNECT_RESULT",
-            {
-                "device": self.s.device,
-                "attempt": self.attempts,
-                "via": f'"{via}"',
-                "ok": "yes" if ok else "no",
-                "detail": f'"{detail}"',
-            },
-        )
+    def result(self, ok: bool, detail: str, via: str = "device", ap: str = "") -> tuple[str, dict]:
+        kv = {"device": self.s.device, "attempt": self.attempts, "via": f'"{via}"'}
+        if ap:
+            kv["ap"] = ap
+        kv.update({"ok": "yes" if ok else "no", "detail": f'"{detail}"'})
+        return "WIFI_RECONNECT_RESULT", kv
 
 
 # --- one attempt: scan, then connect (pure orchestration, NM access injected) ---------------------
@@ -175,13 +174,16 @@ class Profile:
     name: str  # NM connection name
     ssid: str
     priority: int = 0
+    bssid: str = ""  # BSSID binding in the profile ("" = none); respected (issue #9 AC1)
 
 
 @dataclass
 class Seen:
     ssid: str
-    signal: int
+    signal: int  # NM's percentage 0-100
     chan: str = ""
+    bssid: str = ""
+    in_use: bool = False  # the access point the device is connected to
 
 
 def _q(text: str) -> str:
@@ -201,6 +203,35 @@ def plan(action: str, profiles: list[Profile], seen: list[Seen]) -> list[str]:
         vis = [p for p in profiles if p.ssid in best]
         return [p.name for p in sorted(vis, key=lambda p: (-best[p.ssid], -p.priority, p.name))]
     return [p.name for p in sorted(profiles, key=lambda p: (-p.priority, -best.get(p.ssid, -1), p.name))]
+
+
+def candidates(profiles: list[Profile], seen: list[Seen]) -> list[tuple[Profile, Seen]]:
+    """Every visible access point of a known profile's SSID (issue #9 AC1): strongest first, ties by priority.
+    A profile with a BSSID binding only gets that access point."""
+    out = []
+    for v in seen:
+        for p in profiles:
+            if p.ssid != v.ssid:
+                continue
+            if p.bssid and v.bssid and p.bssid.upper() != v.bssid.upper():
+                continue
+            out.append((p, v))
+    return sorted(out, key=lambda c: (-c[1].signal, -c[0].priority, c[0].name, c[1].bssid))
+
+
+def _label(c: tuple[Profile, Seen]) -> str:
+    return f"{c[0].name}@{c[1].bssid}" if c[1].bssid else c[0].name
+
+
+def try_best(wd: Watchdog, nm, profiles: list[Profile], seen: list[Seen]) -> tuple[list, bool]:
+    """Connect to the best `max_aps` candidates, strongest first, until one works (issue #9 AC2/AC3)."""
+    out = []
+    for p, v in candidates(profiles, seen)[: wd.s.max_aps]:
+        ok, detail = nm.connection_up(p.name, ap=v.bssid or None)
+        out.append(wd.result(ok, detail, via=_q(p.name), ap=v.bssid))
+        if ok:
+            return out, True
+    return out, False
 
 
 def scan_summary(profiles: list[Profile], seen: list[Seen]) -> dict:
@@ -223,7 +254,11 @@ def attempt(wd: Watchdog, action: str, nm) -> list[tuple[str, dict]]:
     out = [("WIFI_SCAN", {"device": wd.s.device, **scan_summary(profiles, seen)})]
     order = plan(action, profiles, seen)
     if wd.s.dry_run:
-        would = (["device"] if action == "normal" and order else []) + order
+        if action == "normal":
+            best = [_label(c) for c in candidates(profiles, seen)[: wd.s.max_aps]]
+            would = best + (["device"] if best else [])
+        else:
+            would = order
         detail = "dry run, would try: " + (", ".join(would) or "nothing (no known network visible)")
         out.append(wd.result(False, _q(detail), via="-"))
         return out
@@ -231,10 +266,13 @@ def attempt(wd: Watchdog, action: str, nm) -> list[tuple[str, dict]]:
         if not order:
             out.append(wd.result(False, "no known network visible", via="-"))
             return out
-        ok, detail = nm.connect_device()
-        out.append(wd.result(ok, detail, via="device"))
+        tried, ok = try_best(wd, nm, profiles, seen)
+        out += tried
         if ok:
             return out
+        ok, detail = nm.connect_device()
+        out.append(wd.result(ok, detail, via="device"))
+        return out
     if not order:
         out.append(wd.result(False, "no Wi-Fi profiles known to NetworkManager", via="-"))
     for name in order:
@@ -316,25 +354,44 @@ def wifi_profiles(run=subprocess.run) -> list[Profile]:
         if len(f) != 2 or f[1] != "802-11-wireless":
             continue
         det = _nmcli(
-            ["-g", "802-11-wireless.ssid,connection.autoconnect-priority", "connection", "show", "id", f[0]],
+            [
+                "-g",
+                "802-11-wireless.ssid,connection.autoconnect-priority,802-11-wireless.bssid",
+                "connection",
+                "show",
+                "id",
+                f[0],
+            ],
             run,
             15,
         )
         lines = det.stdout.splitlines() if det is not None and det.returncode == 0 else []
         ssid = ":".join(_terse_split(lines[0])) if lines else f[0]  # undo -g's escaping of ':' and '\\'
-
         try:
             prio = int(lines[1]) if len(lines) > 1 else 0
         except ValueError:
             prio = 0
-        out.append(Profile(f[0], ssid, prio))
+        bssid = ":".join(_terse_split(lines[2])).strip() if len(lines) > 2 else ""
+        out.append(Profile(f[0], ssid, prio, bssid))
     return out
 
 
-def scan(device: str, run=subprocess.run) -> list[Seen]:
-    """Fresh scan (`--rescan yes` waits for it); [] if it fails."""
+def scan(device: str, run=subprocess.run, rescan: bool = True) -> list[Seen]:
+    """Access points with BSSID; `rescan` = a fresh radio scan (`--rescan yes` waits for it), else NM's cached
+    list (no radio scan). [] if it fails."""
     res = _nmcli(
-        ["-t", "-f", "SSID,SIGNAL,CHAN", "device", "wifi", "list", "ifname", device, "--rescan", "yes"],
+        [
+            "-t",
+            "-f",
+            "IN-USE,BSSID,SSID,SIGNAL,CHAN",
+            "device",
+            "wifi",
+            "list",
+            "ifname",
+            device,
+            "--rescan",
+            "yes" if rescan else "no",
+        ],
         run,
         45,
     )
@@ -343,18 +400,22 @@ def scan(device: str, run=subprocess.run) -> list[Seen]:
     out = []
     for line in res.stdout.splitlines():
         f = _terse_split(line)
-        if len(f) != 3 or not f[0]:
+        if len(f) != 5 or not f[2]:
             continue
         try:
-            out.append(Seen(f[0], int(f[1]), f[2]))
+            out.append(Seen(f[2], int(f[3]), f[4], f[1].upper(), f[0].strip() == "*"))
         except ValueError:
             continue
     return out
 
 
-def connection_up(name: str, device: str, run=subprocess.run) -> tuple[bool, str]:
-    """`nmcli --wait 60 connection up id <name> ifname <device>`: one named profile on this device only."""
-    res = _nmcli(["--wait", "60", "connection", "up", "id", name, "ifname", device], run, 75)
+def connection_up(name: str, device: str, run=subprocess.run, ap: str | None = None) -> tuple[bool, str]:
+    """`nmcli --wait 60 connection up id <name> ifname <device> [ap <BSSID>]`: one named profile on this
+    device only; with `ap`, to that access point for this activation (the profile is not changed)."""
+    argv = ["--wait", "60", "connection", "up", "id", name, "ifname", device]
+    if ap:
+        argv += ["ap", ap]
+    res = _nmcli(argv, run, 75)
     if res is None:
         return False, "nmcli did not answer"
     return res.returncode == 0, clean(res.stdout + res.stderr)
@@ -369,14 +430,14 @@ class NM:
     def profiles(self):
         return wifi_profiles(self.run)
 
-    def scan(self):
-        return scan(self.device, self.run)
+    def scan(self, rescan: bool = True):
+        return scan(self.device, self.run, rescan)
 
     def connect_device(self):
         return reconnect(self.device, self.run)
 
-    def connection_up(self, name):
-        return connection_up(name, self.device, self.run)
+    def connection_up(self, name, ap=None):
+        return connection_up(name, self.device, self.run, ap)
 
 
 def reconnect(device: str, run=subprocess.run) -> tuple[bool, str]:
@@ -401,9 +462,11 @@ def run(
     max_steps: int | None = None,
     health: wh.Health | None = None,
     hio=None,
+    roam: wr.Roam | None = None,
 ) -> None:
     """The loop. With `health` (issue #8) it also checks a connected link; `hio` offers bcast(), ping(),
-    wired(), diagnose() and profile() (default: wifi_health.HealthIO)."""
+    wired(), ipv4(), diagnose() and profile() (default: wifi_health.HealthIO). With `roam` (issue #9) it moves
+    to a clearly better access point while connected."""
     state = state or (lambda: read_state(wd.s.device))
     nm = nm or NM(wd.s.device)
     if health is not None and hio is None:
@@ -419,6 +482,8 @@ def run(
                 emit(kind, kv)
         if health is not None:
             check_health(wd, health, hio, nm, emit, t, st == CONNECTED, mono)
+        if roam is not None and roam.due(t, st == CONNECTED):
+            check_roam(wd, roam, nm, emit, t, health, mono)
         n += 1
         sleep(wd.s.check_s)
 
@@ -434,7 +499,8 @@ def check_health(wd: Watchdog, health: wh.Health, hio, nm, emit, t: float, conne
             "WIFI_BCAST_UNKNOWN", {"device": wd.s.device, "detail": '"cannot count broadcasts (root needed)"'}
         )
         health.bcast_unknown_logged = True
-    h = health.step(t, connected, bcast, ping_ok)
+    ipv4 = hio.ipv4() if connected else None
+    h = health.step(t, connected, bcast, ping_ok, ipv4)
     for kind, kv in h.events:
         emit(kind, kv)
     if h.diag:
@@ -454,8 +520,52 @@ def check_health(wd: Watchdog, health: wh.Health, hio, nm, emit, t: float, conne
         )
         if wd.s.dry_run:
             return
-        ok, detail = nm.connection_up(name) if name else (False, "no active profile")
-        emit(*wd.result(ok, detail, via=_q(name or "-")))
+        profiles, seen = nm.profiles(), nm.scan()
+        emit("WIFI_SCAN", {"device": wd.s.device, **scan_summary(profiles, seen)})
+        tried, ok = try_best(wd, nm, profiles, seen)
+        for kind, kv in tried:
+            emit(kind, kv)
+        if not ok:  # no candidate worked: the current profile, NM picks the access point
+            ok, detail = nm.connection_up(name) if name else (False, "no active profile")
+            emit(*wd.result(ok, detail, via=_q(name or "-")))
+        health.reconnected(mono())
+
+
+def check_roam(wd: Watchdog, roam: wr.Roam, nm, emit, t: float, health, mono) -> None:
+    """One roaming check (issue #9 AC4): cheap look at the current signal, a real scan only if it is weak."""
+    profiles = nm.profiles()
+    seen = nm.scan(rescan=False)
+    cur = next((v for v in seen if v.in_use), None)
+    if roam.weak(cur.signal if cur else None):
+        seen = nm.scan(rescan=True)
+        cur = next((v for v in seen if v.in_use), cur)
+    others = [c for c in candidates(profiles, seen) if cur is None or c[1].bssid != cur.bssid]
+    best = others[0] if others else None
+    go = roam.decide(
+        t,
+        (cur.bssid, cur.signal) if cur else None,
+        (best[1].bssid, best[1].signal) if best else None,
+    )
+    if not go or cur is None or best is None:
+        return
+    p, v = best
+    emit(
+        "WIFI_ROAM",
+        {
+            "device": wd.s.device,
+            "from": cur.bssid or "-",
+            "from_signal": cur.signal,
+            "to": v.bssid or "-",
+            "to_signal": v.signal,
+            "profile": f'"{_q(p.name)}"',
+            "dry_run": "yes" if wd.s.dry_run else "no",
+        },
+    )
+    if wd.s.dry_run:
+        return
+    ok, detail = nm.connection_up(p.name, ap=v.bssid or None)
+    emit(*wd.result(ok, detail, via=_q(p.name), ap=v.bssid))
+    if health is not None:
         health.reconnected(mono())
 
 
@@ -478,14 +588,34 @@ def main(argv=None) -> int:
         "--diag-every-s", type=float, default=hs.diag_every_s, help="0 = WIFI_DIAG only on findings"
     )
     ap.add_argument("--deaf-action", choices=["reconnect", "log"], default=hs.deaf_action)
+    ap.add_argument("--noip-after-s", type=float, default=hs.noip_after_s, help="0 = no IPv4 check")
+    ap.add_argument("--max-aps", type=int, default=Settings.max_aps, help="access points tried per round")
+    rs = wr.RoamSettings
+    ap.add_argument("--roam-check-s", type=float, default=rs.check_s, help="0 = no roaming")
+    ap.add_argument("--roam-below", type=int, default=rs.below, help="percent")
+    ap.add_argument("--roam-margin", type=int, default=rs.margin, help="percentage points")
+    ap.add_argument("--roam-confirm-n", type=int, default=rs.confirm_n)
+    ap.add_argument("--roam-gap-s", type=float, default=rs.gap_s)
     ap.add_argument("--dry-run", action="store_true", help="scan and log, but never connect")
     a = ap.parse_args(argv)
     s = Settings(
-        a.device, a.check_s, a.grace_s, a.retry_s, a.busy_max_s, a.full_after_s, a.full_every_s, a.dry_run
+        a.device,
+        a.check_s,
+        a.grace_s,
+        a.retry_s,
+        a.busy_max_s,
+        a.full_after_s,
+        a.full_every_s,
+        a.dry_run,
+        a.max_aps,
     )
-    h = wh.HealthSettings(a.deaf_after_s, a.ping_every_s, a.ping_fail_n, a.diag_every_s, a.deaf_action)
-    if s.problems() or h.problems():
-        print("invalid settings: " + "; ".join(s.problems() + h.problems()), file=sys.stderr)
+    h = wh.HealthSettings(
+        a.deaf_after_s, a.ping_every_s, a.ping_fail_n, a.diag_every_s, a.deaf_action, a.noip_after_s
+    )
+    r = wr.RoamSettings(a.roam_check_s, a.roam_below, a.roam_margin, a.roam_confirm_n, a.roam_gap_s)
+    problems = s.problems() + h.problems() + r.problems()
+    if problems:
+        print("invalid settings: " + "; ".join(problems), file=sys.stderr)
         return 2
     synced = NtpSynced()
 
@@ -503,11 +633,16 @@ def main(argv=None) -> int:
             "deaf_after_s": h.deaf_after_s,
             "diag_every_s": h.diag_every_s,
             "deaf_action": h.deaf_action,
+            "noip_after_s": h.noip_after_s,
+            "max_aps": s.max_aps,
+            "roam_check_s": r.check_s,
+            "roam_below": r.below,
+            "roam_margin": r.margin,
             "dry_run": "yes" if s.dry_run else "no",
         },
     )
     try:
-        run(Watchdog(s), emit, health=wh.Health(h, s.device))
+        run(Watchdog(s), emit, health=wh.Health(h, s.device), roam=wr.Roam(r) if r.check_s > 0 else None)
     finally:
         emit("STOP", {"device": s.device})
     return 0

@@ -12,6 +12,8 @@ Two checks, only while the device is connected:
   Skipped while another wired interface has a link (WIFI_PING_SKIPPED / WIFI_PING_RESUMED): the host then
   answers ARP for its Wi-Fi address on the cable too, the router may send the replies there, and a ping bound
   to the Wi-Fi device fails although the link is fine (seen 2026-12-15).
+- IPv4 address on the device (issue #9 AC5): connected without one for `noip_after_s` -> WIFI_NO_IPV4 (seen
+  2026-12-18: DHCP timed out, IPv6 worked, NM said "connected", nothing in the LAN could reach the Pi).
 On a finding: one WIFI_DIAG line (signal, rate, channel, counters, time since the last group rekey, ...),
 then (deaf_action = reconnect) one re-activation of the current profile. `diag_every_s` adds a periodic
 WIFI_DIAG for comparison with the healthy state.
@@ -41,11 +43,12 @@ class HealthSettings:
     ping_fail_n: int = 3  # failures in a row -> WIFI_NO_TRAFFIC
     diag_every_s: float = 600.0  # periodic WIFI_DIAG, test phase of issue #8 (0 = off)
     deaf_action: str = "reconnect"  # or "log"
+    noip_after_s: float = 180.0  # connected without an IPv4 address this long -> WIFI_NO_IPV4 (0 = off)
 
     def problems(self) -> list[str]:
         out = []
-        if self.deaf_after_s < 0 or self.ping_every_s < 0 or self.diag_every_s < 0:
-            out.append("deaf_after_s, ping_every_s, diag_every_s must be >= 0")
+        if min(self.deaf_after_s, self.ping_every_s, self.diag_every_s, self.noip_after_s) < 0:
+            out.append("deaf_after_s, ping_every_s, diag_every_s, noip_after_s must be >= 0")
         if self.ping_fail_n < 1:
             out.append("ping_fail_n must be >= 1")
         if self.deaf_action not in ("reconnect", "log"):
@@ -57,7 +60,7 @@ class HealthSettings:
 class HealthStep:
     events: list[tuple[str, dict]] = field(default_factory=list)
     diag: str | None = None  # reason for a WIFI_DIAG line: deaf, no_traffic, periodic
-    reconnect: str | None = None  # reason for re-activating the current profile: deaf, no_traffic
+    reconnect: str | None = None  # reason for a reconnect: deaf, no_traffic, no_ipv4
 
 
 class Health:
@@ -72,6 +75,8 @@ class Health:
         self.last_ping: float | None = None
         self.last_diag: float | None = None
         self.wired_if: str | None = None  # another wired interface with a link: no router ping meanwhile
+        self.noip_since: float | None = None
+        self.noip = False
 
     def wired(self, other: str | None) -> list[tuple[str, dict]]:
         """Note whether another wired interface has a link; events when that changes. Failures counted
@@ -94,15 +99,18 @@ class Health:
             and (self.last_ping is None or mono - self.last_ping >= self.s.ping_every_s)
         )
 
-    def step(self, mono: float, connected: bool, bcast: int | None, ping_ok: bool | None) -> HealthStep:
+    def step(
+        self, mono: float, connected: bool, bcast: int | None, ping_ok: bool | None, ipv4: bool | None = None
+    ) -> HealthStep:
         """bcast = broadcasts counted since the last step (None = cannot count, e.g. not root);
-        ping_ok = result of a ping done for this step (None = no ping this step)."""
+        ping_ok = result of a ping done for this step (None = no ping this step);
+        ipv4 = the device has an IPv4 address (None = unknown)."""
         r = HealthStep()
         if not connected:
             self.connected_since = self.last_bcast = None
-            self.deaf = self.no_traffic = False
+            self.deaf = self.no_traffic = self.noip = False
             self.fails = 0
-            self.last_ping = None
+            self.last_ping = self.noip_since = None
             return r
         if self.connected_since is None:
             self.connected_since = self.last_bcast = mono
@@ -138,6 +146,18 @@ class Health:
                     if self.s.deaf_action == "reconnect":
                         r.reconnect = r.reconnect or "no_traffic"
 
+        if ipv4 is True:
+            self.noip_since, self.noip = None, False
+        elif ipv4 is False and self.s.noip_after_s > 0 and not self.noip:
+            if self.noip_since is None:
+                self.noip_since = mono
+            if mono - self.noip_since >= self.s.noip_after_s:
+                self.noip = True
+                r.events.append(("WIFI_NO_IPV4", {**dev, "for_s": round(mono - self.noip_since)}))
+                r.diag = r.diag or "no_ipv4"
+                if self.s.deaf_action == "reconnect":
+                    r.reconnect = r.reconnect or "no_ipv4"
+
         if (
             r.diag is None
             and self.s.diag_every_s > 0
@@ -161,8 +181,9 @@ class Health:
     def reconnected(self, mono: float) -> None:
         """After a re-activation: count silence and pings anew (a link that is still deaf is found again)."""
         self.last_bcast = mono
-        self.deaf = self.no_traffic = False
+        self.deaf = self.no_traffic = self.noip = False
         self.fails = 0
+        self.noip_since = None
 
 
 # --- adapters --------------------------------------------------------------------------------------
@@ -393,6 +414,14 @@ def diagnose(
     return out
 
 
+def has_ipv4(device: str, run=subprocess.run) -> bool | None:
+    """`ip -4 -o addr show dev <device>`: True if it has an IPv4 address, None if `ip` fails."""
+    res = _cmd(["ip", "-4", "-o", "addr", "show", "dev", device], run, 10)
+    if res is None or res.returncode != 0:
+        return None
+    return " inet " in f" {res.stdout}"
+
+
 def current_profile(device: str, run=subprocess.run) -> str | None:
     res = _cmd(["nmcli", "-t", "-g", "GENERAL.CONNECTION", "device", "show", device], run, 15)
     if res is None or res.returncode != 0 or not res.stdout.strip():
@@ -415,6 +444,9 @@ class HealthIO:
 
     def wired(self) -> str | None:
         return other_wired_link(self.device)
+
+    def ipv4(self) -> bool | None:
+        return has_ipv4(self.device, self.run)
 
     def diagnose(self) -> dict:
         return diagnose(self.device, self.run, skip_ping=self.wired() is not None)
