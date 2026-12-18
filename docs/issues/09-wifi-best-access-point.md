@@ -79,5 +79,22 @@ given access point for this activation only, without changing the profile (check
 `wifi_health` IPv4 check; tests `tests/test_wifi_best_ap.py`, 32 tests; the issue #7 and #8 tests were adapted to
 the new order). The adapters were run read-only on aletheia (temporary copy, no connect): profiles with
 priority and BSSID binding, the cached list with BSSID and the in-use access point, the candidates and the IPv4
-check came out right. **Not yet verified on the device:** a real reconnect or roam with `ap` (needs the deploy
-and the BSSID binding removed: USER ACTION).
+check came out right.
+
+**Findings while testing (2026-12-18):**
+- **The binding was the real cause of the afternoon's trouble.** After removing it (`802-11-wireless.bssid ""`),
+  wpa_supplicant moved between the two access points by itself when aletheia was carried between the two spots
+  (kernel `authenticate with ...` without any NetworkManager activation). A ping from itaka every second lost
+  about 2 s per move (15:42:54-56 and one ping at 15:46:29); otherwise 0 % loss, 6-10 ms.
+- **The new watchdog ran during that test** (as a temporary unit from the branch, 15:45 on): no `WIFI_ROAM`, no
+  finding, no unnecessary switch: it was not needed, since wpa_supplicant only moves when the signal is lost and
+  the watchdog only acts on a weak link that stays up. Its roaming is the safety net for that case.
+- **NetworkManager's scan needs root.** As a normal user, `nmcli device wifi list --rescan yes` silently shows
+  the cached list (`wifi.scan request failed: not authorized`), and NM drops access points from that list a few
+  minutes after the last scan, so it may show only the connected one. The watchdog runs as root, so its scans are
+  real and `ap <BSSID>` is only used right after one. Checks by hand: `sudo`, or `sudo iw dev wlan0 scan`.
+- `nmcli connection up ... ap <BSSID>` for an access point that is not in NM's current list fails with the
+  misleading "device 'wlan0' not compatible with connection".
+
+**Not verified on the device:** an active `WIFI_ROAM` by the watchdog and `WIFI_NO_IPV4` (neither situation
+came up); both are covered by the tests.

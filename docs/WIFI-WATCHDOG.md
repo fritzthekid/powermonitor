@@ -90,6 +90,10 @@ points stronger on 2 checks in a row** (the same one), it logs `WIFI_ROAM` and c
 (`connection up ... ap <BSSID>`); then no further roam for **10 min**. On a good link it never scans. Margin,
 confirmation and gap keep two similar access points from flapping.
 
+**Scanning needs root.** The watchdog runs as root, so its scans are real. By hand as a normal user,
+`nmcli device wifi list --rescan yes` silently shows NetworkManager's cached list, which may hold only the connected
+access point; use `sudo` (or `sudo iw dev wlan0 scan`).
+
 **No BSSID binding needed any more.** A binding in a profile is respected (only its access point is used), so to
 let the watchdog choose, remove it once (USER ACTION):
 `sudo nmcli connection modify <profile> 802-11-wireless.bssid ""`.
